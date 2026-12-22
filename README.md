@@ -147,8 +147,8 @@ Zum Gegenprüfen schreibt `python3 tools/uebersetzung.py AUSGABE.html` eine Seit
 
 ## Offene Fragen drucken
 
-`python3 tools/fragen.py` schreibt `build/fragen.html`: alle Einträge aus `KORREKTUREN.md` mit Status „klären“, mit Platz
-für die Antworten (A4, offline lesbar).
+`python3 tools/fragen.py` schreibt `build/fragen.html`: alle Einträge aus `KORREKTUREN.md` mit Status „klären“ oder
+der Notiz „Als Frage an Sensei notieren“, mit Platz für die Antworten (A4, offline lesbar).
 
 ## Checks
 

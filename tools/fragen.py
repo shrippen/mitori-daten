@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Schreibt die offenen Fragen an den Sensei als Druckseite: jeder Eintrag mit Status „klären“ aus KORREKTUREN.md.
+"""Schreibt die offenen Fragen an den Sensei als Druckseite, aus KORREKTUREN.md: jeder Eintrag mit Status „klären“
+und jeder, den der Owner als Frage oder Bitte an den Sensei vermerkt hat, solange er nicht erledigt ist.
 
 Aufruf aus dem Projektordner:  python3 tools/fragen.py [AUSGABE.html]     (Standard build/fragen.html)
 
@@ -18,6 +19,7 @@ import daten
 QUELLE = daten.WURZEL / "KORREKTUREN.md"
 ZIEL = daten.WURZEL / "build" / "fragen.html"
 OFFEN = "klären"
+FERTIG = {"erledigt"}
 STATUS = "Status"
 KUERZEL = "Kürzel"      # Kopf der Tabelle mit den Dokumenten
 ID = re.compile(r"[A-Z]-[A-Z0-9-]+")
@@ -70,6 +72,13 @@ def zellen_von(zeile):
     return [z.strip() for z in zeile.strip().removeprefix("|").removesuffix("|").split("|")]
 
 
+def ist_offen(zeile):
+    """Gehört der Eintrag (Spaltenname → Text) auf die Seite?"""
+    status = zeile.get(STATUS)
+    vermerkt = any(NUR_NOTIZ.fullmatch(wert) for wert in zeile.values())
+    return status == OFFEN or (vermerkt and status not in FERTIG)
+
+
 def lesen(text):
     """Offene Fragen in der Reihenfolge der Datei, dazu die Dokumente hinter den Kürzeln."""
     fragen, dokumente = [], []
@@ -89,7 +98,7 @@ def lesen(text):
             continue
 
         zeile_ = dict(zip(kopf, zellen))
-        if not ID.fullmatch(zellen[0]) or zeile_.get(STATUS) != OFFEN:
+        if not ID.fullmatch(zellen[0]) or not ist_offen(zeile_):
             continue
         felder = [(name, wert) for name, wert in list(zeile_.items())[1:]
                   if name != STATUS and wert and not NUR_NOTIZ.fullmatch(wert)]
