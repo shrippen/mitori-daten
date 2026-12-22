@@ -16,6 +16,8 @@
   abgebrochenen Lauf): Datei und Zeile, nie den Code. Ändert nichts.
 - `tools/fragen.py` schreibt die Fragen an den Sensei (Einträge in `KORREKTUREN.md` mit Status „klären“ oder der Notiz
   „Als Frage an Sensei notieren“) als Druckseite mit Platz für die Antworten.
+- `KORREKTUREN.md` kennt den Status „beantwortet“: Antwort eingetragen, Daten noch zu ändern. `tools/daten.py` lässt die
+  ID so lange in den Daten, `tools/fragen.py` druckt die Frage nicht mehr.
 
 ### Behoben
 

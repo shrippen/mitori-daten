@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Schreibt die offenen Fragen an den Sensei als Druckseite, aus KORREKTUREN.md: jeder Eintrag mit Status „klären“
-und jeder, den der Owner als Frage oder Bitte an den Sensei vermerkt hat, solange er nicht erledigt ist.
+und jeder, den der Owner als Frage oder Bitte an den Sensei vermerkt hat, solange er nicht beantwortet oder
+erledigt ist.
 
 Aufruf aus dem Projektordner:  python3 tools/fragen.py [AUSGABE.html]     (Standard build/fragen.html)
 
@@ -19,7 +20,7 @@ import daten
 QUELLE = daten.WURZEL / "KORREKTUREN.md"
 ZIEL = daten.WURZEL / "build" / "fragen.html"
 OFFEN = "klären"
-FERTIG = {"erledigt"}
+FERTIG = {"beantwortet", "erledigt"}
 STATUS = "Status"
 KUERZEL = "Kürzel"      # Kopf der Tabelle mit den Dokumenten
 ID = re.compile(r"[A-Z]-[A-Z0-9-]+")

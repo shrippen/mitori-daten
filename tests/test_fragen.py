@@ -26,6 +26,8 @@ Status: *klären* = offen
 | A-K-02 | XY S. 2 | fertig | sicher | |
 | A-K-03 | XY S. 3 | c | Schreibweise | Als Bitte an Sensei notieren |
 | A-K-04 | XY S. 4 | d | erledigt | Als Frage an Sensei notieren |
+| A-K-05 | XY S. 5 | e | beantwortet | Zwei Arten |
+| A-K-06 | XY S. 6 | f | beantwortet | Als Frage an Sensei notieren |
 
 ## Teil B
 
@@ -37,7 +39,8 @@ Status: *klären* = offen
 
 
 def test_nur_offene_mit_den_spalten_ihrer_tabelle():
-    """Offen heißt „klären“ oder vom Owner als Frage an den Sensei vermerkt, solange nicht erledigt."""
+    """Offen heißt „klären“ oder vom Owner als Frage an den Sensei vermerkt, solange nicht beantwortet
+    oder erledigt."""
     offen, dokumente = fragen.lesen(BEISPIEL)
     assert dokumente == [("XY", "`quellen/xy.pdf`")]
     assert offen == [

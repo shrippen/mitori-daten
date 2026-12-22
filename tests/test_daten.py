@@ -264,3 +264,20 @@ def test_korrekturen_status_nach_kopfzeile(tmp_path):
         "| A-K-02 | PO | erledigt | |\n",
         encoding="utf-8")
     assert werkzeug.korrekturen(datei) == {"A-K-01": "klären", "A-K-02": "erledigt"}
+
+
+def test_beantwortet_bleibt_als_marke_in_den_daten(monkeypatch):
+    """Die Antwort steht da, die Daten sind noch zu ändern: Die ID bleibt so lange wie bei „klären“."""
+    sys.path.insert(0, str(WURZEL / "tools"))
+    import daten as werkzeug
+    monkeypatch.setattr(werkzeug, "fehler", [])
+    werkzeug.pruefe_fragen(["A-K-01", "A-K-02"], "aikido", {"A-K-01": "klären", "A-K-02": "beantwortet"})
+    assert werkzeug.fehler == []
+    werkzeug.pruefe_fragen(["A-K-03"], "aikido", {"A-K-03": "erledigt"})
+    assert len(werkzeug.fehler) == 1
+
+    # Das Kanji des Begriffs stimmt erst, wenn die Daten geändert sind.
+    klaeren = werkzeug.offene_begriffe({"A-K-04": "klären"})
+    assert "Shiho-gaeshi" in klaeren
+    assert werkzeug.offene_begriffe({"A-K-04": "beantwortet"}) == klaeren
+    assert not werkzeug.offene_begriffe({"A-K-04": "erledigt"})

@@ -1,13 +1,14 @@
 # Korrekturen und offene Fragen
 
 Befunde aus dem Abgleich der Vorlagen. Jeder Befund hat eine ID; dieselbe ID steht in
-`daten/*.yaml` am betroffenen Eintrag, solange er offen ist (Status *klären*), und erscheint
+`daten/*.yaml` am betroffenen Eintrag, solange die Daten nicht geändert sind (Status *klären* oder *beantwortet*), und erscheint
 im Entwurf des Hefts (`heft/build.sh entwurf` in `mitori-heft`) als rote Marke. Befunde mit Status *sicher* oder
 *Schreibweise* sind in den Daten bereits umgesetzt und tragen keine Marke. Ist ein Befund geklärt: Daten ändern, ID dort
 entfernen, hier den Status auf **erledigt** setzen.
 
 **Status:** *sicher* = offensichtlicher Fehler, Vorschlag übernommen ·
 *klären* = Vorlagen widersprechen sich, Entscheidung durch Sensei/Lehrer nötig ·
+*beantwortet* = Antwort eingetragen, Daten noch zu ändern ·
 *Schreibweise* = nur Umschrift/Kanji-Variante, Inhalt gleich.
 
 **Dokumente**
