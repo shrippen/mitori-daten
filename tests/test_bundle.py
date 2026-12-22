@@ -1,5 +1,7 @@
 """Checks of tools/bundle.py: codes, wrapping the key, encrypting files (the app reads the same)."""
 import copy
+import csv
+import functools
 import importlib.util
 import json
 import os
@@ -150,6 +152,144 @@ def test_code_mit_empfaenger(geheim):
     assert zeilen[0] == "code,datum,kennung,fuer"
     assert len(zeilen) == 3 and all(z.endswith(",Dojo Köln") for z in zeilen[1:])
     assert "Dojo" not in (geheim / "manifest.json").read_text(encoding="utf-8")
+
+
+def _codes_args(anzahl=2):
+    return type("A", (), {"bundle": "aikido-kyu", "anzahl": anzahl, "fuer": ""})
+
+
+def _csv_kennungen(geheim):
+    """Die Kennungen der ausgegebenen Codes (Liste), jede Zeile vollständig."""
+    with open(geheim / "codes" / "aikido-kyu.csv", newline="", encoding="utf-8") as f:
+        zeilen = list(csv.DictReader(f))
+    assert all(z["kennung"] == bundle.kennung(bundle.normalisiert(z["code"])) for z in zeilen)
+    return {z["kennung"] for z in zeilen}
+
+
+@pytest.fixture
+def argon_klein(monkeypatch):
+    monkeypatch.setattr(bundle, "umhuellt", functools.partial(bundle.umhuellt, **KLEIN))
+
+
+def test_abbruch_nach_dem_ersten_code(geheim, argon_klein, monkeypatch):
+    """Ein Lauf, der beim zweiten Code abbricht, gibt keinen aus, der nicht im Manifest steht."""
+    bundle.befehl_codes(_codes_args(1))
+    umhuellt, zahl = bundle.umhuellt, []
+
+    def bricht_ab(*a):
+        zahl.append(1)
+        if len(zahl) == 2:
+            raise KeyboardInterrupt
+        return umhuellt(*a)
+
+    monkeypatch.setattr(bundle, "umhuellt", bricht_ab)
+    with pytest.raises(KeyboardInterrupt):
+        bundle.befehl_codes(_codes_args(3))
+    assert _csv_kennungen(geheim) == set(bundle.manifest_lesen()["codes"])
+
+
+# Rechnen nur: Ein Abbruch darin ist einer in der Zeile, die sie aufruft.
+RECHNET = {"neuer_code", "pruefzeichen", "gruppiert", "kennung", "umhuellt", "<genexpr>", "repo_von"}
+ABBRUCH = 9
+
+
+def _bricht_ab_vor(zeile, befehl):
+    """Führt befehl in einem Kindprozess aus, der vor der n-ten Zeile von bundle.py hart endet (wie kill -9).
+    True, wenn er bis dahin kam."""
+    pid = os.fork()
+    if pid:
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == ABBRUCH
+    offen = [zeile]
+
+    def spur(rahmen, ereignis, _):
+        if rahmen.f_code.co_filename != bundle.__file__ or rahmen.f_code.co_name in RECHNET:
+            return None
+        if ereignis == "line":
+            offen[0] -= 1
+            if offen[0] < 0:
+                os._exit(ABBRUCH)
+        return spur
+
+    try:
+        sys.settrace(spur)
+        befehl()
+        os._exit(0)
+    finally:
+        os._exit(1)
+
+
+def test_abbruch_an_jeder_stelle(geheim, argon_klein):
+    """Wo auch immer der Lauf stirbt: Jeder Code in der Liste steht im Manifest und öffnet den Schlüssel."""
+    zeile = 0
+    while _bricht_ab_vor(zeile, lambda: bundle.befehl_codes(_codes_args())):
+        zeile += 1
+        if not (geheim / "codes" / "aikido-kyu.csv").exists():
+            continue
+        fehlen = _csv_kennungen(geheim) - set(bundle.manifest_lesen()["codes"])
+        assert not fehlen, f"Abbruch vor Zeile {zeile}: {len(fehlen)} Codes nicht im Manifest"
+    assert zeile > 10 and _csv_kennungen(geheim)
+    assert len((geheim / "schluessel" / "aikido-kyu.key").read_bytes()) == 32
+
+
+def test_angefangene_zeile_verdirbt_keinen_neuen_code(geheim, argon_klein):
+    """Der Rest eines alten, abgebrochenen Laufs am Ende der Liste hängt nicht vor dem nächsten Code."""
+    bundle.befehl_codes(_codes_args(1))
+    datei = geheim / "codes" / "aikido-kyu.csv"
+    datei.write_bytes(datei.read_bytes() + b"01234-")
+    bundle.befehl_codes(_codes_args(1))
+    letzte = datei.read_text(encoding="utf-8").splitlines()[-1].split(",")
+    assert letzte[2] == bundle.kennung(bundle.normalisiert(letzte[0]))
+
+
+def test_bau_behaelt_codes_und_sperren_von_unterwegs(geheim, argon_klein, tmp_path, monkeypatch):
+    """Ein Bau dauert Stunden: Was in der Zeit an Codes dazukommt oder gesperrt wird, bleibt so."""
+    bundle.befehl_codes(_codes_args(1))
+    zeile = (geheim / "codes" / "aikido-kyu.csv").read_text(encoding="utf-8").splitlines()[1]
+    gesperrt, alt = zeile.split(",")[0], zeile.split(",")[2]
+    verschluesselt, einmal = bundle.verschluesselt, []
+
+    def unterwegs(*a):
+        if not einmal:
+            einmal.append(1)
+            bundle.befehl_codes(_codes_args(1))
+            bundle.befehl_sperren(type("A", (), {"code": gesperrt}))
+        return verschluesselt(*a)
+
+    monkeypatch.setattr(bundle, "verschluesselt", unterwegs)
+    monkeypatch.setattr(bundle, "bilder_der_kodierung", lambda *a: 1)
+    monkeypatch.setattr(bundle, "laufzeit", lambda pfad: None)
+    (tmp_path / "v" / "Aikido").mkdir(parents=True)
+    for n in range(1, 6):
+        (tmp_path / "v" / "Aikido" / f"{n}. Kyu.mkv").write_bytes(b"x")
+    bundle.befehl_build(type("A", (), {"bundle": "aikido-kyu", "videos": str(tmp_path / "v"), "version": None,
+                                       "ohne_kodieren": True, "hinweis": ""}))
+    assert set(bundle.manifest_lesen()["codes"]) == _csv_kennungen(geheim) - {alt}
+
+
+def test_kaputter_schluessel_gibt_keine_codes(geheim, argon_klein):
+    """Ein beim Anlegen abgeschnittener Schlüssel umhüllte sonst Codes, die nichts öffnen."""
+    bundle.schluessel("aikido-kyu")
+    (geheim / "schluessel" / "aikido-kyu.key").write_bytes(b"")
+    with pytest.raises(SystemExit, match="Schlüssel"):
+        bundle.befehl_codes(_codes_args(1))
+
+
+def test_luecken_nennt_zeilen_nie_codes(geheim, argon_klein, capsys):
+    """Nur lesend: welche ausgegebenen Codes nicht im Manifest stehen (gesperrt oder abgebrochener Lauf)."""
+    bundle.befehl_codes(type("A", (), {"bundle": "aikido-kyu", "anzahl": 3, "fuer": "Dojo Muster"}))
+    zeilen = (geheim / "codes" / "aikido-kyu.csv").read_text(encoding="utf-8").splitlines()
+    m = bundle.manifest_lesen()
+    del m["codes"][zeilen[2].split(",")[2]]
+    bundle.manifest_schreiben(m)
+    vorher = {p: p.read_bytes() for p in geheim.rglob("*") if p.is_file()}
+    capsys.readouterr()
+
+    bundle.befehl_luecken(None)
+    aus = capsys.readouterr().out
+    assert "aikido-kyu.csv Zeile 3 " in aus and "Zeile 2 " not in aus and "Zeile 4 " not in aus
+    assert "1 von 3" in aus
+    assert "Muster" not in aus and not any(z.split(",")[0] in aus for z in zeilen[1:])
+    assert {p: p.read_bytes() for p in geheim.rglob("*") if p.is_file()} == vorher
 
 
 def test_upload_nur_verschluesselt(tmp_path):
