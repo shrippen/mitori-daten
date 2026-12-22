@@ -376,6 +376,14 @@ def definitionen():
     return {b["id"]: b for b in liste}
 
 
+def bekannt_pruefen(bundle_id):
+    """Ein Tippfehler im Namen hält an, bevor etwas entsteht."""
+    pakete, lesefehler = paket.laden()     # ein unlesbares Paket fehlt in pakete, der Name kann stimmen
+    namen = [*definitionen(), *sorted(pakete)]
+    if bundle_id not in namen:
+        sys.exit("; ".join([f"bundle: unbekanntes Bundle {bundle_id}", f"es gibt {', '.join(namen)}", *lesefehler]))
+
+
 def videodaten():
     p = WURZEL / "build" / "daten" / "mitori-daten.json"
     if not p.exists():
@@ -489,6 +497,7 @@ def neue_version(args, alt, bundle_id):
 
 
 def befehl_build(args):
+    bekannt_pruefen(args.bundle)
     geheim_pruefen()
     fertig = getattr(args, "fertig", False)
     if args.bundle in paket_ids():
@@ -790,8 +799,7 @@ def csv_mit(datei, zeilen):
 
 
 def befehl_codes(args):
-    if args.bundle not in definitionen() and args.bundle not in paket_ids():
-        sys.exit(f"bundle: unbekanntes Bundle {args.bundle}")
+    bekannt_pruefen(args.bundle)
     k = schluessel(args.bundle)
     fuer = getattr(args, "fuer", "") or ""
     datei = GEHEIM / "codes" / f"{args.bundle}.csv"

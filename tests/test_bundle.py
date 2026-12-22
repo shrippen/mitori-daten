@@ -154,6 +154,21 @@ def test_code_mit_empfaenger(geheim):
     assert "Dojo" not in (geheim / "manifest.json").read_text(encoding="utf-8")
 
 
+def test_build_unbekanntes_bundle(geheim):
+    """Ein Tippfehler bekommt eine Meldung mit den gültigen Namen, keinen Absturz."""
+    args = type("A", (), {"bundle": "aikido-kuy", "videos": None, "version": None, "ohne_kodieren": True, "hinweis": ""})
+    with pytest.raises(SystemExit, match="unbekanntes Bundle aikido-kuy.*aikido-kyu"):
+        bundle.befehl_build(args)
+    assert not geheim.exists()
+
+
+def test_build_kaputtes_lernpaket_nennt_den_grund(geheim, lernpaket):
+    """Der Name stimmt, die Datei ist kein YAML: Die Meldung führt zur Datei, nicht zu einem Tippfehler."""
+    (bundle.paket.PAKETE / "shirakawa-1.yaml").write_text("titel: [", encoding="utf-8")
+    with pytest.raises(SystemExit, match="shirakawa-1.yaml"):
+        bundle.befehl_build(_paket_args(lernpaket[1]))
+
+
 def _codes_args(anzahl=2):
     return type("A", (), {"bundle": "aikido-kyu", "anzahl": anzahl, "fuer": ""})
 
