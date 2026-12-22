@@ -29,6 +29,8 @@
   (`pruefen_beschnitt`), die von Hand gesetzt sind (mitori-tools, Beschnitt). Vorher schrieb es den
   Beschnitt aus seinen Konstanten zurück, und ein für ein Video abgetrennter Block hing wieder am
   gemeinsamen Anker.
+- `tools/kapitel.py` behält bei einem neuen Lauf jede Stelle ohne `pruefen: true`, auch die in mitori-tools
+  korrigierten. Vorher überschrieb es alle Zeiten. `--nur <video> --neu` erkennt alle neu, für ein Video mit neuer Zeitlinie.
 - `tools/kapitel.py` liest ein ersetztes Video neu. Vorher kamen die Texte der alten Datei aus dem Zwischenspeicher.
 - `tools/kapitel.py --nur` mit unbekanntem Video endet mit einem Fehler und nennt die gültigen.
 

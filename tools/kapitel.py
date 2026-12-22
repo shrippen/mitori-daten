@@ -9,8 +9,12 @@ schwarzem Bild die Titeltafel in der Mitte. Dann richtet es die erkannten Texte 
 der Techniken des Grades aus (Needleman-Wunsch): Kapitel ohne passende Technik (Vorspann,
 Zwischentitel) fallen weg, eine Technik ohne Kapitel bleibt ohne Videostelle. Eine Lücke zwischen
 zwei zugeordneten Nachbarn mit gleich vielen Kapiteln wie Techniken füllt es der Reihe nach
-(Kapitel ohne Titel, z. B. Jiyu-waza). Das Kapitel endet am Anfang des nächsten. Beschnitt und
-Prüfvermerk eines Videos, das schon in daten/videos.yaml steht, bleiben (von Hand gesetzt).
+(Kapitel ohne Titel, z. B. Jiyu-waza). Das Kapitel endet am Anfang des nächsten.
+
+Was schon in daten/videos.yaml steht, bleibt: der Beschnitt eines Videos mit seinem Prüfvermerk und
+jede Stelle ohne `pruefen: true` (sicher erkannt, geprüft oder in mitori-tools korrigiert). Ein Lauf füllt nur
+Stellen mit `pruefen: true`, fehlende und neue. Hat ein Video eine neue Zeitlinie, erkennt
+`--nur aikido/k4 --neu` alle seine Stellen neu.
 
 daten/videos.yaml ist erzeugt, aber nicht in der CI prüfbar (die Videos liegen nicht im Repo):
 nach jedem Lauf die Einträge mit `pruefen: true` von Hand gegen das Video ansehen.
@@ -19,6 +23,7 @@ Braucht ffmpeg/ffprobe, tesseract mit deu, ImageMagick 7 (`magick`) und PyYAML. 
 """
 import argparse
 import difflib
+import enum
 import json
 import os
 import re
@@ -213,10 +218,23 @@ def stoff(daten, disziplin, grad):
 VON_HAND = ("pruefen_beschnitt", "beschnitt")
 
 
-def zusammenfuehren(alt, neu):
+class Zeiten(enum.Enum):
+    """Was ein Lauf mit den Stellen macht, die schon dastehen."""
+    BEHALTEN = "behalten"
+    NEU = "neu"
+
+
+def stelle(vorher, neu):
+    """Der Eintrag einer Technik nach dem Lauf: der alte, wenn er geprüft ist oder der Lauf nichts fand."""
+    if "von" not in vorher:
+        return neu
+    return vorher if not vorher.get("pruefen") or neu.get("fehlt") else neu
+
+
+def zusammenfuehren(alt, neu, zeiten=Zeiten.BEHALTEN):
     """Die neu gelesenen Videos in den Stand von daten/videos.yaml. Ein Video, das schon dort steht,
     behält Beschnitt und Prüfvermerk (auch einen Anker, den es mit anderen teilt); nur ein neues
-    bekommt den Beschnitt aus BESCHNITT."""
+    bekommt den Beschnitt aus BESCHNITT. Seine Stellen: siehe `stelle`, mit Zeiten.NEU gelten nur die neuen."""
     for schluessel, eintrag in neu.items():
         vorher = alt.get(schluessel) or {}
         fertig = {"datei": eintrag["datei"]}
@@ -224,18 +242,28 @@ def zusammenfuehren(alt, neu):
             fertig[feld] = vorher.get(feld, eintrag.get(feld))
         if fertig["pruefen_beschnitt"] is None:
             del fertig["pruefen_beschnitt"]
-        fertig["kapitel"] = eintrag["kapitel"]
+        stellen = {} if zeiten is Zeiten.NEU else {k["id"]: k for k in vorher.get("kapitel", [])}
+        fertig["kapitel"] = [stelle(stellen.get(k["id"], {}), k) for k in eintrag["kapitel"]]
         alt[schluessel] = fertig
     return alt
 
 
-def main():
+def argumente():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--videos", default=str(WURZEL.parent / "Mitori Videos"))
     ap.add_argument("--nur", choices=[f"{d}/{g}" for d, g in VIDEOS.values()], metavar="VIDEO",
                     help="nur dieses Video, z. B. aikido/k4")
+    ap.add_argument("--neu", dest="zeiten", action="store_const", const=Zeiten.NEU, default=Zeiten.BEHALTEN,
+                    help="auch geprüfte Stellen neu erkennen (Video mit neuer Zeitlinie)")
     ap.add_argument("--zeigen", action="store_true", help="erkannte Texte und Zuordnung ausgeben, nichts schreiben")
     args = ap.parse_args()
+    if args.zeiten is Zeiten.NEU and not args.nur:
+        ap.error("--neu braucht --nur: Es verwirft die geprüften Stellen des Videos")
+    return args
+
+
+def main():
+    args = argumente()
     subprocess.run([sys.executable, str(WURZEL / "tools" / "daten.py")], check=True, stdout=subprocess.DEVNULL)
     daten = json.loads((WURZEL / "build" / "daten" / "mitori-daten.json").read_text(encoding="utf-8"))
 
@@ -278,10 +306,10 @@ def main():
         return
     ziel = WURZEL / "daten" / "videos.yaml"
     alt = yaml.safe_load(ziel.read_text(encoding="utf-8")) if ziel.exists() else {}
-    alt = zusammenfuehren(alt, ausgabe)
+    alt = zusammenfuehren(alt, ausgabe, args.zeiten)
     kopf = ("# Videostellen je Technik: erzeugt von tools/kapitel.py aus den Kapiteln der Prüfungsvideos.\n"
             "# Einträge mit `pruefen: true` von Hand gegen das Video prüfen und das Feld dann löschen;\n"
-            "# von Hand geänderte Zeiten überschreibt ein neuer Lauf (darum nur mit --nur neu erzeugen).\n")
+            "# ein neuer Lauf behält jede Stelle ohne `pruefen: true` (mit --neu und --nur erkennt er alle eines Videos neu).\n")
     ziel.write_text(kopf + yaml.safe_dump(alt, allow_unicode=True, sort_keys=False, width=120), encoding="utf-8")
     print(f"kapitel: {sum(len(v['kapitel']) for v in ausgabe.values())} Einträge → {ziel}")
 

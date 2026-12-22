@@ -1,6 +1,6 @@
 # Videostellen je Technik: erzeugt von tools/kapitel.py aus den Kapiteln der Prüfungsvideos.
 # Einträge mit `pruefen: true` von Hand gegen das Video prüfen und das Feld dann löschen;
-# von Hand geänderte Zeiten überschreibt ein neuer Lauf (darum nur mit --nur neu erzeugen).
+# ein neuer Lauf behält jede Stelle ohne `pruefen: true` (mit --neu und --nur erkennt er alle eines Videos neu).
 aikido/k5:
   datei: Aikido/5. Kyu.mkv
   beschnitt: &id001
