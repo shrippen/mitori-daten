@@ -1,5 +1,6 @@
 """tools/kapitel.py: ein neuer Lauf behält, was von Hand am Video steht."""
 import importlib.util
+import os
 from pathlib import Path
 
 WURZEL = Path(__file__).resolve().parent.parent
@@ -41,3 +42,30 @@ def test_neues_video_bekommt_standard():
     neu = kapitel.zusammenfuehren({}, {"aikido/k5": lauf("x")})
     assert neu["aikido/k5"]["beschnitt"] == STANDARD
     assert list(neu["aikido/k5"]) == ["datei", "beschnitt", "kapitel"]
+
+
+def test_ersetztes_video_wird_neu_gelesen(tmp_path):
+    """Neu gemastert, gleicher Name: Größe oder Änderungszeit ergeben einen anderen Platz im Zwischenspeicher."""
+    video = tmp_path / "5. Kyu.mkv"
+    video.write_bytes(b"alt")
+    os.utime(video, ns=(1, 1))
+    alt = kapitel.cache_datei(video, 1.5)
+    assert kapitel.cache_datei(video, 1.5) == alt != kapitel.cache_datei(video, 3.0)
+
+    os.utime(video, ns=(2, 2))
+    neue_zeit = kapitel.cache_datei(video, 1.5)
+    video.write_bytes(b"laenger")
+    os.utime(video, ns=(1, 1))
+    assert len({alt, neue_zeit, kapitel.cache_datei(video, 1.5)}) == 3
+
+
+def test_lies_bild_nimmt_nach_dem_tausch_nicht_den_alten_text(tmp_path, monkeypatch):
+    """Mit Attrappen für ffmpeg, tesseract und magick: Der Text kommt aus der Datei, die jetzt da liegt."""
+    video = tmp_path / "5. Kyu.mkv"
+    monkeypatch.setattr(kapitel, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(kapitel.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "0.5"}))
+    monkeypatch.setattr(kapitel, "ocr", lambda bild, psm: video.read_text())
+    video.write_text("Ikkyo")
+    assert kapitel.lies_bild(video, 1.5)["unten"] == "Ikkyo"
+    video.write_text("Shiho-nage")
+    assert kapitel.lies_bild(video, 1.5)["unten"] == "Shiho-nage"

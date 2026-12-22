@@ -15,7 +15,7 @@ Prüfvermerk eines Videos, das schon in daten/videos.yaml steht, bleiben (von Ha
 daten/videos.yaml ist erzeugt, aber nicht in der CI prüfbar (die Videos liegen nicht im Repo):
 nach jedem Lauf die Einträge mit `pruefen: true` von Hand gegen das Video ansehen.
 Braucht ffmpeg/ffprobe, tesseract mit deu und PyYAML. Erkannte Texte werden zwischengespeichert
-(MITORI_KAPITEL_CACHE, Standard ~/.cache/claude/mitori-kapitel).
+(MITORI_KAPITEL_CACHE, Standard ~/.cache/claude/mitori-kapitel), bis sich die Videodatei ändert.
 """
 import argparse
 import difflib
@@ -72,9 +72,16 @@ def ocr(bild, psm):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
+def cache_datei(datei, zeit):
+    """Wo der erkannte Text eines Bildes liegt. Größe und Änderungszeit im Namen: Ein ersetztes Video liest neu."""
+    name = re.sub(r"[^a-z0-9]+", "-", str(datei).lower())
+    stand = datei.stat()
+    return CACHE / f"{name}-{stand.st_size}-{stand.st_mtime_ns}-t{zeit:.2f}.json"
+
+
 def lies_bild(datei, zeit):
     """Texte (oben, unten, mitte, tafel) des Bildes bei `zeit` Sekunden, zwischengespeichert."""
-    schluessel = CACHE / f"{re.sub(r'[^a-z0-9]+', '-', str(datei).lower())}-t{zeit:.2f}.json"
+    schluessel = cache_datei(datei, zeit)
     if schluessel.exists():
         return json.loads(schluessel.read_text(encoding="utf-8"))
     CACHE.mkdir(parents=True, exist_ok=True)
