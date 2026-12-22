@@ -19,8 +19,8 @@
 
 - `tools/bundle.py codes` gibt keinen Code mehr aus, der nicht gilt: Er kommt erst ins Manifest, dann in die
   Liste. Vorher waren nach einem Abbruch (z. B. Zeitlimit in mitori-tools) Codes in der Liste, die nichts
-  öffnen; `luecken` findet sie. Ein langer Bau verliert auch keine Codes und Sperren mehr, die währenddessen
-  dazukamen.
+  öffnen; `luecken` findet sie. Bau und Hochladen verlieren auch keine Codes und Sperren mehr, die währenddessen
+  dazukamen. Fehlt der Schlüssel eines gebauten Bundles, hält das Werkzeug an, statt einen neuen anzulegen.
 - `tools/kapitel.py` behält bei einem neuen Lauf den Beschnitt eines Videos und seinen Prüfvermerk
   (`pruefen_beschnitt`), die von Hand gesetzt sind (mitori-tools, Beschnitt). Vorher schrieb es den
   Beschnitt aus seinen Konstanten zurück, und ein für ein Video abgetrennter Block hing wieder am

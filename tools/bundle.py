@@ -45,8 +45,8 @@ MITORI_BUNDLE_GEHEIM (Standard ../mitori-bundle-geheim; darin eine README.md mit
   video-basis                  Adresse des Video-Ordners: https://videos.example.org/mitori
   video-ziel                   derselbe Ordner für rsync: user@server:/srv/mitori-videos
 
-Ein Code kommt erst ins Manifest, dann in die CSV: Stirbt der Lauf dazwischen, steht im Manifest ein
-Eintrag, dessen Code niemand kennt, aber nie in der CSV ein Code, der nichts öffnet.
+Ein Code kommt erst ins Manifest, dann in die CSV: Stirbt der Lauf dazwischen, stehen im Manifest
+Einträge, deren Codes niemand kennt, aber nie in der CSV ein Code, der nichts öffnet.
 
 Welche Videos ein Bundle hat: tools/bundles.yaml. Beschnitt wie in mitori-daten.json
 (`beschnitt`: Schwarz oben und unten mit den eingebrannten Titeln fällt weg), HEVC hoher Qualität;
@@ -322,6 +322,10 @@ def schluessel(bundle):
     p = GEHEIM / "schluessel" / f"{bundle}.key"
     with sperre():
         if not p.exists():
+            # Ein neuer öffnete weder die gebauten Videos, noch gälten für neue Videos die alten Codes.
+            m = manifest_lesen()
+            if bundle in {x["id"] for x in eintraege(m)} | {c["bundle"] for c in m["codes"].values()}:
+                sys.exit(f"bundle: Schlüssel {p} fehlt, {bundle} ist aber gebaut oder hat Codes; aus der Sicherung holen")
             p.parent.mkdir(parents=True, exist_ok=True)
             atomar_schreiben(p, secrets.token_bytes(SCHLUESSEL_LAENGE))
     k = p.read_bytes()
@@ -778,7 +782,8 @@ def csv_mit(datei, zeilen):
     """Der neue Inhalt der Code-Liste: der alte, dazu die Zeilen."""
     alt = datei.read_bytes() if datei.exists() else b""
     if alt and not alt.endswith(b"\n"):     # Rest eines abgebrochenen Laufs, nicht vor den nächsten Code hängen
-        alt += b"\r\n"
+        alt = alt.decode(errors="replace").encode()     # ein halbes Zeichen machte die Liste unlesbar
+        alt += b'"\r\n' if alt.count(b'"') % 2 else b"\r\n"     # auch ein offenes Feld schließen
     neu = io.StringIO(newline="")
     csv.writer(neu).writerows(zeilen if alt else [CSV_KOPF, *zeilen])
     return alt + neu.getvalue().encode()
@@ -809,23 +814,23 @@ def befehl_codes(args):
 def befehl_luecken(args):
     """Ausgegebene Codes ohne Eintrag im Manifest: gesperrt, oder ihr Lauf brach ab (bis 2026.11.1 möglich).
     Ändert nichts und nennt nur Zeilen, nie Codes oder Empfänger."""
-    im_manifest = manifest_lesen()["codes"]
-    zahl, fehlen = 0, 0
+    # Erst die Listen, dann das Manifest: Ein Code, der gerade entsteht, steht dort schon.
+    zeilen = []
     for datei in sorted((GEHEIM / "codes").glob("*.csv")):
-        with open(datei, newline="", encoding="utf-8") as f:
-            zeilen = csv.reader(f)
-            for z in zeilen:
-                if z == CSV_KOPF or not z:
-                    continue
-                zahl += 1
-                code = normalisiert(z[0])
-                if code and kennung(code) in im_manifest:
-                    continue
-                fehlen += 1
-                datum = f" ({z[1]})" if code and len(z) > 1 else ""
-                print(f"{datei.name} Zeile {zeilen.line_num}{datum}: "
-                      f"{'nicht im Manifest' if code else 'kein vollständiger Code'}")
-    print(f"{fehlen} von {zahl} Codes stehen nicht im Manifest (gesperrt oder abgebrochener Lauf)")
+        with open(datei, newline="", encoding="utf-8", errors="replace") as f:
+            leser = csv.reader(f)
+            zeilen += [(f"{datei.name} Zeile {leser.line_num}", z) for z in leser if z and z != CSV_KOPF]
+    im_manifest = manifest_lesen()["codes"]
+
+    fehlen = 0
+    for ort, z in zeilen:
+        code = normalisiert(z[0])
+        if code and kennung(code) in im_manifest:
+            continue
+        fehlen += 1
+        datum = f" ({z[1]})" if code and len(z) > 1 else ""
+        print(f"{ort}{datum}: {'nicht im Manifest' if code else 'kein vollständiger Code'}")
+    print(f"{fehlen} von {len(zeilen)} Codes stehen nicht im Manifest (gesperrt oder abgebrochener Lauf)")
 
 
 def befehl_sperren(args):
@@ -986,6 +991,7 @@ def befehl_hochladen(args):
     fehler = adressen_fehler(m, basis)
     if fehler:
         sys.exit("bundle: " + "; ".join(fehler) + "; das Manifest bleibt, wie es ist")
+    m["codes"] = manifest_lesen()["codes"]     # neu: Während des Kopierens können welche dazugekommen oder gesperrt sein.
     daten = json.dumps(veroeffentlichtes_manifest(m, basis), ensure_ascii=False, indent=1).encode()
     manifest_ersetzen(daten, token)
     if not args.nur_manifest:

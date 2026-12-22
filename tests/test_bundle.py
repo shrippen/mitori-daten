@@ -241,6 +241,54 @@ def test_angefangene_zeile_verdirbt_keinen_neuen_code(geheim, argon_klein):
     assert letzte[2] == bundle.kennung(bundle.normalisiert(letzte[0]))
 
 
+def test_offene_anfuehrung_verschluckt_keinen_neuen_code(geheim, argon_klein):
+    """Endet der Rest mitten in einem Empfänger mit Komma, gehören die nächsten Codes nicht in dieses Feld."""
+    bundle.befehl_codes(_codes_args(1))
+    datei = geheim / "codes" / "aikido-kyu.csv"
+    datei.write_bytes(datei.read_bytes() + b'01234-,2026-01-01,abc,"Dojo, X')
+    bundle.befehl_codes(_codes_args(2))
+    with open(datei, newline="", encoding="utf-8") as f:
+        assert len(list(csv.reader(f))) == 5     # Kopf, alter Code, Rest, zwei neue
+
+
+def test_halbes_zeichen_am_ende_der_liste(geheim, argon_klein, capsys):
+    """Ein Rest, der mitten in einem Umlaut endet, macht die Liste nicht unlesbar, weder davor noch danach."""
+    bundle.befehl_codes(_codes_args(1))
+    datei = geheim / "codes" / "aikido-kyu.csv"
+    datei.write_bytes(datei.read_bytes() + "01234-,2026-01-01,abc,Dojo Kö".encode()[:-1])
+    bundle.befehl_luecken(None)
+    assert "1 von 2" in capsys.readouterr().out
+    bundle.befehl_codes(_codes_args(1))
+    datei.read_text(encoding="utf-8")
+    bundle.befehl_luecken(None)
+    assert "1 von 3" in capsys.readouterr().out
+
+
+def test_luecken_waehrend_codes_entstehen(geheim, argon_klein, monkeypatch, capsys):
+    """Kommt beim Lesen ein Code dazu, meldet luecken ihn nicht als ungültig."""
+    bundle.befehl_codes(_codes_args(1))
+    lesen = bundle.manifest_lesen
+
+    def danach():
+        m = lesen()
+        monkeypatch.setattr(bundle, "manifest_lesen", lesen)
+        bundle.befehl_codes(_codes_args(1))
+        return m
+
+    monkeypatch.setattr(bundle, "manifest_lesen", danach)
+    bundle.befehl_luecken(None)
+    assert "0 von" in capsys.readouterr().out
+
+
+def test_fehlender_schluessel_wird_nicht_ersetzt(geheim, argon_klein, tmp_path):
+    """Ein neuer Schlüssel öffnete weder die gebauten Videos noch gälten die alten Codes."""
+    _gebaut(geheim, tmp_path)
+    (geheim / "schluessel" / "aikido-kyu.key").unlink()
+    with pytest.raises(SystemExit, match="Schlüssel.*fehlt"):
+        bundle.befehl_codes(_codes_args(1))
+    assert not list((geheim / "schluessel").iterdir()) and not bundle.manifest_lesen()["codes"]
+
+
 def test_bau_behaelt_codes_und_sperren_von_unterwegs(geheim, argon_klein, tmp_path, monkeypatch):
     """Ein Bau dauert Stunden: Was in der Zeit an Codes dazukommt oder gesperrt wird, bleibt so."""
     bundle.befehl_codes(_codes_args(1))
@@ -659,6 +707,30 @@ def test_videos_vor_dem_manifest(geheim, tmp_path, monkeypatch):
     assert v["url"] == "https://v.example/m/aikido-kyu/1/aikido-k5.mvb"
     assert v["kapitel"] == bundle.schnittpunkte("aikido/k5")
     assert "url" not in bundle.manifest_lesen()["bundles"][0]["videos"][0]    # die Adresse hängt am Server
+
+
+def test_hochladen_nimmt_codes_und_sperren_von_unterwegs(geheim, argon_klein, tmp_path, monkeypatch):
+    """Das Kopieren dauert: Ein Code von unterwegs gilt, ein gesperrter nicht."""
+    bundle.befehl_codes(_codes_args(1))
+    gesperrt = (geheim / "codes" / "aikido-kyu.csv").read_text(encoding="utf-8").splitlines()[1].split(",")
+    hinaus = []
+
+    def kopieren(*a, **k):
+        if not hinaus:
+            bundle.befehl_codes(_codes_args(1))
+            bundle.befehl_sperren(type("A", (), {"code": gesperrt[0]}))
+
+    _gebaut(geheim, tmp_path)
+    _echt(geheim)
+    monkeypatch.setattr(bundle, "verifiziert", lambda i: [])
+    monkeypatch.setattr(bundle, "videos_kopieren", kopieren)
+    monkeypatch.setattr(bundle, "adressen_fehler", lambda m, basis: [])
+    monkeypatch.setattr(bundle, "manifest_ersetzen", lambda daten, token: hinaus.append(json.loads(daten)))
+    monkeypatch.setattr(bundle.shutil, "which", lambda name: name)
+    for name in ("video-basis", "video-ziel", "gitea-token"):
+        (geheim / name).write_text("x")
+    bundle.befehl_hochladen(type("A", (), {"nur_manifest": False, "verband_stimmt_zu": True, "probe": False}))
+    assert set(hinaus[0]["codes"]) == _csv_kennungen(geheim) - {gesperrt[2]}
 
 
 @rsync
