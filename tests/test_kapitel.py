@@ -1,6 +1,8 @@
 """tools/kapitel.py: ein neuer Lauf behält, was von Hand am Video steht."""
 import importlib.util
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 WURZEL = Path(__file__).resolve().parent.parent
@@ -69,3 +71,11 @@ def test_lies_bild_nimmt_nach_dem_tausch_nicht_den_alten_text(tmp_path, monkeypa
     assert kapitel.lies_bild(video, 1.5)["unten"] == "Ikkyo"
     video.write_text("Shiho-nage")
     assert kapitel.lies_bild(video, 1.5)["unten"] == "Shiho-nage"
+
+
+def test_unbekanntes_nur_ist_ein_fehler():
+    """Ein Tippfehler bei --nur lief sonst durch und meldete 0 Einträge."""
+    lauf_ = subprocess.run([sys.executable, str(WURZEL / "tools" / "kapitel.py"), "--zeigen", "--nur", "aikido/k9"],
+                           capture_output=True, text=True)
+    assert lauf_.returncode != 0
+    assert "aikido/k9" in lauf_.stderr and "aikido/k5" in lauf_.stderr

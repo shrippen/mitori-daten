@@ -28,6 +28,7 @@
   Beschnitt aus seinen Konstanten zurück, und ein für ein Video abgetrennter Block hing wieder am
   gemeinsamen Anker.
 - `tools/kapitel.py` liest ein ersetztes Video neu. Vorher kamen die Texte der alten Datei aus dem Zwischenspeicher.
+- `tools/kapitel.py --nur` mit unbekanntem Video endet mit einem Fehler und nennt die gültigen.
 
 ## [2026.11.1] — 2026-11-07
 

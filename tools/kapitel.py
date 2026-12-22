@@ -14,7 +14,7 @@ Prüfvermerk eines Videos, das schon in daten/videos.yaml steht, bleiben (von Ha
 
 daten/videos.yaml ist erzeugt, aber nicht in der CI prüfbar (die Videos liegen nicht im Repo):
 nach jedem Lauf die Einträge mit `pruefen: true` von Hand gegen das Video ansehen.
-Braucht ffmpeg/ffprobe, tesseract mit deu und PyYAML. Erkannte Texte werden zwischengespeichert
+Braucht ffmpeg/ffprobe, tesseract mit deu, ImageMagick 7 (`magick`) und PyYAML. Erkannte Texte werden zwischengespeichert
 (MITORI_KAPITEL_CACHE, Standard ~/.cache/claude/mitori-kapitel), bis sich die Videodatei ändert.
 """
 import argparse
@@ -232,7 +232,8 @@ def zusammenfuehren(alt, neu):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--videos", default=str(WURZEL.parent / "Mitori Videos"))
-    ap.add_argument("--nur", help="nur dieses Video, z. B. aikido/k4")
+    ap.add_argument("--nur", choices=[f"{d}/{g}" for d, g in VIDEOS.values()], metavar="VIDEO",
+                    help="nur dieses Video, z. B. aikido/k4")
     ap.add_argument("--zeigen", action="store_true", help="erkannte Texte und Zuordnung ausgeben, nichts schreiben")
     args = ap.parse_args()
     subprocess.run([sys.executable, str(WURZEL / "tools" / "daten.py")], check=True, stdout=subprocess.DEVNULL)
