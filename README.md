@@ -160,6 +160,7 @@ python3 -m pytest -q tests
 python3 tools/kommentare.py > /dev/null
 python3 tools/lexikon.py > /dev/null
 git diff --exit-code -- daten/
+pipx run tools/structure-check.py
 ```
 
 Die CI macht dasselbe. `tools/kapitel.py` und das Packen echter Bundles brauchen die Videos und
