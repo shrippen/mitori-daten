@@ -27,6 +27,10 @@
   dazukamen. Fehlt der Schlüssel eines gebauten Bundles, hält das Werkzeug an, statt einen neuen anzulegen.
 - `tools/bundle.py build` mit unbekanntem Namen nennt die gültigen, statt mit einem Traceback abzubrechen.
 - `tools/bundle.py build` läuft auch, wenn das Manifest ein Bundle nennt, das `tools/bundles.yaml` nicht mehr hat.
+  Auch `hochladen` geht dann weiter, und `stand` zeigt das Bundle: Seine Codes gelten weiter.
+- `tools/bundle.py` hält an, wenn `manifest.json` fehlt, aber Code-Listen da sind. Vorher fing es leer an, und das
+  nächste Hochladen machte alle ausgegebenen Codes ungültig.
+- Ein zweites `tools/bundle.py hochladen` wartet auf das erste. Vorher konnte das ältere Manifest das neuere ersetzen.
 - `tools/kapitel.py` behält bei einem neuen Lauf den Beschnitt eines Videos und seinen Prüfvermerk
   (`pruefen_beschnitt`), die von Hand gesetzt sind (mitori-tools, Beschnitt). Vorher schrieb es den
   Beschnitt aus seinen Konstanten zurück, und ein für ein Video abgetrennter Block hing wieder am

@@ -41,6 +41,7 @@ MITORI_BUNDLE_GEHEIM (Standard ../mitori-bundle-geheim; darin eine README.md mit
   aus/<bundle>/<version>/      die verschlüsselten Dateien zum Hochladen
   manifest.json                das Manifest (öffentlich: verrät weder Codes noch Schlüssel)
   manifest.sperre              hält Läufe auseinander, die Manifest, Codes oder Schlüssel ändern
+  hochladen.sperre             ein zweites `hochladen` wartet auf das erste; Codes entstehen trotzdem weiter
   gitea-token                  Token für den Upload des Manifests (Paket schreiben)
   video-basis                  Adresse des Video-Ordners: https://videos.example.org/mitori
   video-ziel                   derselbe Ordner für rsync: user@server:/srv/mitori-videos
@@ -124,6 +125,8 @@ GITEA = "https://git.arianw.de/api/packages/shrippen/generic"
 MANIFEST_FORMAT = 2
 VIDEO_BASIS = "video-basis"
 VIDEO_ZIEL = "video-ziel"
+SPERRE_MANIFEST = "manifest.sperre"
+SPERRE_HOCHLADEN = "hochladen.sperre"
 ORIGINALE = str(WURZEL.parent / "Mitori Videos")
 LERNVIDEOS = str(WURZEL.parent / "Mitori Lernvideos")
 INHALT = "inhalt.mvb"                           # der Inhalt eines Lernpakets, verschlüsselt wie ein Video
@@ -292,11 +295,15 @@ def atomar_schreiben(pfad, daten):
 
 
 @contextlib.contextmanager
-def sperre():
+def sperre(name=SPERRE_MANIFEST):
     """Hält andere Läufe an: Zwischen Lesen und Schreiben darf keiner Codes ausgeben oder sperren."""
     geheim_pruefen()
-    with open(GEHEIM / "manifest.sperre", "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    with open(GEHEIM / name, "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:     # ein Upload dauert lange: sagen, warum nichts geschieht
+            print(f"bundle: wartet auf einen anderen Lauf ({name})", file=sys.stderr, flush=True)
+            fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
 
@@ -308,6 +315,10 @@ def manifest_lesen():
         m.pop("basis", None)
         m.setdefault("lernpakete", [])
         return m
+    # Listen ohne Manifest: Es ging verloren. Ein leeres nähme beim Hochladen alle ausgegebenen Codes weg.
+    if any((GEHEIM / "codes").glob("*.csv")):
+        sys.exit(f"bundle: {p} fehlt, aber unter codes/ liegen Listen; das Manifest aus der Sicherung zurückholen "
+                 "(gab es nie eines: die Listen weglegen)")
     return {"format": MANIFEST_FORMAT, "bundles": [], "lernpakete": [], "codes": {}}
 
 
@@ -772,17 +783,21 @@ def stand_zeilen():
     for c in m["codes"].values():
         codes[c["bundle"]] = codes.get(c["bundle"], 0) + 1
     gebaut = {x["id"]: x for x in eintraege(m)}
+    pakete, lesefehler = paket.laden()
     zeilen = []
-    for bundle_id in [*definitionen(), *paket_ids()]:
+    bekannt = [*definitionen(), *sorted(pakete)]
+    for bundle_id in dict.fromkeys([*bekannt, *gebaut]):     # auch Entfernte: Ihre Codes gelten weiter
         x = gebaut.get(bundle_id)
         if not x:
             zeilen.append(f"{bundle_id}: nicht gebaut")
             continue
         mib = sum(v["groesse"] for v in x["videos"]) / (1 << 20)
         test = ", Testbau (unbeschnitten)" if ist_testbau(x) else ""
+        # Mit einem Lesefehler kann es das unlesbare Lernpaket sein.
+        weg = "" if bundle_id in bekannt or lesefehler else ", nicht mehr in bundles.yaml oder den Lernpaketen"
         zeilen.append(f"{bundle_id}: Version {x['version']}, {len(x['videos'])} Dateien, {mib:.0f} MiB, "
-                      f"{codes.get(bundle_id, 0)} Codes{test}")
-    return zeilen
+                      f"{codes.get(bundle_id, 0)} Codes{test}{weg}")
+    return zeilen + lesefehler
 
 
 def befehl_stand(args):
@@ -953,33 +968,50 @@ def manifest_ersetzen(daten, token):
 
 
 def befehl_hochladen(args):
-    m = manifest_lesen()
-    dateien = [] if args.nur_manifest else [
-        (b, v["datei"], GEHEIM / "aus" / b["id"] / str(b["version"]) / v["datei"])
-        for b in eintraege(m) for v in dateien_von(b)]
     if args.probe:
-        p = GEHEIM / VIDEO_BASIS
-        basis = einstellung(VIDEO_BASIS) if p.exists() else "<video-basis fehlt>"
-        for b, name, pfad in dateien:
-            groesse = f"{pfad.stat().st_size / (1 << 20):.0f} MiB" if pfad.exists() else "FEHLT"
-            print(f"{video_url(basis, b, name)}  {groesse}")
-        print(f"{GITEA}/{'/'.join(MANIFEST_PAKET[:2])}/{MANIFEST_PAKET[2]}")
+        hochladen_probe(args)
         return
     if not args.verband_stimmt_zu:
         sys.exit("bundle: hochladen nur mit --verband-stimmt-zu (die Zustimmung des Verbands liegt vor)")
-    # Alles vor dem ersten Request: was hier scheitert, hat den Rechner nicht verlassen.
+    # Nacheinander: Sonst ersetzte ein Lauf, der wiederholt, das neuere Manifest des anderen. Eine eigene
+    # Sperre, damit Codes währenddessen weiter entstehen können.
+    with sperre(SPERRE_HOCHLADEN):
+        alles_hochladen(args)
+
+
+def hochzuladen(m, args):
+    """(Eintrag, Name, Pfad) je Datei; keine bei --nur-manifest."""
+    if args.nur_manifest:
+        return []
+    return [(b, v["datei"], GEHEIM / "aus" / b["id"] / str(b["version"]) / v["datei"])
+            for b in eintraege(m) for v in dateien_von(b)]
+
+
+def hochladen_probe(args):
+    p = GEHEIM / VIDEO_BASIS
+    basis = einstellung(VIDEO_BASIS) if p.exists() else "<video-basis fehlt>"
+    for b, name, pfad in hochzuladen(manifest_lesen(), args):
+        groesse = f"{pfad.stat().st_size / (1 << 20):.0f} MiB" if pfad.exists() else "FEHLT"
+        print(f"{video_url(basis, b, name)}  {groesse}")
+    print(f"{GITEA}/{'/'.join(MANIFEST_PAKET[:2])}/{MANIFEST_PAKET[2]}")
+
+
+def vor_dem_hochladen(m, args):
+    """Alles vor dem ersten Request: Was hier scheitert, hat den Rechner nicht verlassen."""
     for b in eintraege(m):
         if ist_testbau(b):
             sys.exit(f"bundle: {b['id']} ist ein Testbau (unbeschnittene Originale), nichts wird hochgeladen")
-    for _, _, pfad in dateien:
+    for _, _, pfad in hochzuladen(m, args):
         if pfad.exists():
             verschluesselt_pruefen(pfad)
     if not eintraege(m):     # ein leeres Manifest nähme auf dem Server alle Codes und Bundles weg
         sys.exit(f"bundle: keine Bundles in {GEHEIM}, nichts wird hochgeladen")
     # Die Techniken nur für neue Dateien: Das Manifest allein (eine Sperre) darf nicht am Datenstand hängen.
+    # Ein Bundle, das nicht mehr in bundles.yaml steht, ließe sich nicht neu bauen: Es bleibt, wie es ist.
+    bekannt = definitionen()
     fehler = [f for b in m["bundles"] for v in b["videos"]
               for f in schnitt_fehler(v["video"], v.get("kapitel"), None)
-              + ([] if args.nur_manifest else schnitt_ids_fehler(v["video"], v.get("kapitel") or []))]
+              + ([] if args.nur_manifest or b["id"] not in bekannt else schnitt_ids_fehler(v["video"], v.get("kapitel") or []))]
     if fehler:
         sys.exit("bundle: " + "; ".join(fehler) + "; neu bauen, nichts wird hochgeladen")
     if not args.nur_manifest:
@@ -990,6 +1022,11 @@ def befehl_hochladen(args):
         fehler = [f for b in eintraege(m) for f in verifiziert(b["id"])]
         if fehler:
             sys.exit("bundle: " + "; ".join(fehler) + "; nichts wird hochgeladen")
+
+
+def alles_hochladen(args):
+    m = manifest_lesen()
+    vor_dem_hochladen(m, args)
     basis = einstellung(VIDEO_BASIS)
     ziel = None if args.nur_manifest else einstellung(VIDEO_ZIEL)
     token = (GEHEIM / "gitea-token").read_text().strip()

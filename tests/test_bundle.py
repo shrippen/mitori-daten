@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -1420,3 +1421,89 @@ def test_paket_testbau_wird_nicht_hochgeladen(geheim, lernpaket, monkeypatch):
     _gebaut_paket(lernpaket)
     with pytest.raises(SystemExit, match="Testbau"):
         bundle.befehl_hochladen(type("A", (), {"nur_manifest": False, "verband_stimmt_zu": True, "probe": False}))
+
+
+# ── Manifest weg, zwei Läufe, entferntes Bundle ──
+
+@pytest.fixture
+def server(geheim, tmp_path, argon_klein, monkeypatch):
+    """Ein gebautes Bundle, bereit zum Hochladen ohne Netz und Programme; die Liste füllt sich mit den Manifesten
+    in der Reihenfolge, in der sie beim Server ankommen."""
+    _gebaut(geheim, tmp_path)
+    _echt(geheim)
+    for name in ("video-basis", "video-ziel", "gitea-token"):
+        (geheim / name).write_text("x")
+    monkeypatch.setattr(bundle.shutil, "which", lambda name: name)
+    monkeypatch.setattr(bundle, "verifiziert", lambda i: [])
+    monkeypatch.setattr(bundle, "videos_kopieren", lambda *a, **k: None)
+    monkeypatch.setattr(bundle, "adressen_fehler", lambda m, basis: [])
+    da = []
+    monkeypatch.setattr(bundle, "hochladen", lambda paket_, version, name, daten, token: da.append(json.loads(daten)))
+    return da
+
+
+def _hochladen(nur_manifest=False):
+    bundle.befehl_hochladen(type("A", (), {"nur_manifest": nur_manifest, "verband_stimmt_zu": True, "probe": False}))
+
+
+@pytest.mark.parametrize("befehl", [
+    lambda: bundle.befehl_codes(_codes_args(1)),
+    lambda: _hochladen(nur_manifest=True),
+    lambda: bundle.befehl_luecken(None)])
+def test_fehlendes_manifest_faengt_nicht_leer_an(geheim, server, befehl):
+    """Liegen Code-Listen da, gab es ein Manifest: Ein leeres machte alle ausgegebenen Codes ungültig."""
+    bundle.befehl_codes(_codes_args(2))
+    (geheim / "manifest.json").unlink()
+    vorher = (geheim / "codes" / "aikido-kyu.csv").read_bytes()
+    with pytest.raises(SystemExit, match="manifest.json fehlt.*Sicherung"):
+        befehl()
+    assert not (geheim / "manifest.json").exists() and not server
+    assert (geheim / "codes" / "aikido-kyu.csv").read_bytes() == vorher
+
+
+def test_zweites_hochladen_wartet(geheim, server, monkeypatch, capfd):
+    """Der erste Lauf wiederholt gerade: Der zweite kommt danach dran, sein neuer Code bleibt auf dem Server."""
+    ankommen, versuche, zweiter = bundle.hochladen, [], threading.Thread(target=_hochladen, args=(True,), daemon=True)
+
+    def erst_ohne_netz(*a):
+        versuche.append(1)
+        if len(versuche) == 1:
+            raise OSError("kein Netz")
+        ankommen(*a)
+
+    def pause(sekunden):
+        bundle.befehl_codes(_codes_args(1))     # Codes gehen auch, während hochgeladen wird
+        zweiter.start()
+        zweiter.join(0.5)
+
+    monkeypatch.setattr(bundle, "hochladen", erst_ohne_netz)
+    monkeypatch.setattr(bundle.time, "sleep", pause)
+    _hochladen(nur_manifest=True)
+    zweiter.join(10)
+    assert not zweiter.is_alive() and len(server) == 2
+    assert set(server[-1]["codes"]) == _csv_kennungen(geheim)
+    assert "wartet" in capfd.readouterr().err
+
+
+def test_entferntes_bundle_sperrt_das_hochladen_nicht(geheim, server):
+    """Neu bauen ließe es sich nicht; seine Dateien und Codes gelten mit den Schnittpunkten im Manifest weiter."""
+    m = bundle.manifest_lesen()
+    m["bundles"][0]["id"] = "umbenannt"
+    m["bundles"][0]["videos"][0]["kapitel"].pop()     # wie eine Technik, die seit dem Bau dazukam
+    bundle.manifest_schreiben(m)
+    _hochladen()
+    assert [b["id"] for b in server[-1]["bundles"]] == ["umbenannt"]
+    zeile = next(z for z in bundle.stand_zeilen() if z.startswith("umbenannt: Version 1"))
+    assert "nicht mehr in bundles.yaml" in zeile
+    assert "nicht mehr" not in next(z for z in bundle.stand_zeilen() if z.startswith("aikido-kyu"))
+
+
+def test_stand_nennt_ein_unlesbares_lernpaket(geheim, server, monkeypatch):
+    """Ein Tippfehler in seiner Datei heißt nicht, dass es das Paket nicht mehr gibt."""
+    m = bundle.manifest_lesen()
+    m["bundles"][0]["id"] = "shirakawa-1"
+    bundle.manifest_schreiben(m)
+    monkeypatch.setattr(bundle.paket, "laden", lambda: ({}, ["shirakawa-1.yaml: kein gültiges YAML"]))
+    zeilen = bundle.stand_zeilen()
+    assert "shirakawa-1.yaml: kein gültiges YAML" in zeilen
+    assert not any("nicht mehr" in z for z in zeilen)
