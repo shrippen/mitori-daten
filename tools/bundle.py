@@ -540,7 +540,9 @@ def befehl_build(args):
     with sperre():
         m = manifest_lesen()     # neu: Während des Baus können Codes dazugekommen oder gesperrt sein.
         m["bundles"] = [x for x in m["bundles"] if x["id"] != b["id"]] + [eintrag]
-        m["bundles"].sort(key=lambda x: list(definitionen()).index(x["id"]))
+        # Wie in bundles.yaml; was dort nicht mehr steht (umbenannt, entfernt), kommt ans Ende.
+        folge = {name: i for i, name in enumerate(definitionen())}
+        m["bundles"].sort(key=lambda x: folge.get(x["id"], len(folge)))
         manifest_schreiben(m)
     print(f"bundle: {b['id']} Version {version}, {len(videos)} Dateien → {aus}", file=sys.stderr)
 

@@ -304,6 +304,27 @@ def test_fehlender_schluessel_wird_nicht_ersetzt(geheim, argon_klein, tmp_path):
     assert not list((geheim / "schluessel").iterdir()) and not bundle.manifest_lesen()["codes"]
 
 
+def _testbau(tmp_path, monkeypatch):
+    """Baut aikido-kyu aus Attrappen, ohne ffmpeg."""
+    monkeypatch.setattr(bundle, "bilder_der_kodierung", lambda *a: 1)
+    monkeypatch.setattr(bundle, "laufzeit", lambda pfad: None)
+    (tmp_path / "v" / "Aikido").mkdir(parents=True)
+    for n in range(1, 6):
+        (tmp_path / "v" / "Aikido" / f"{n}. Kyu.mkv").write_bytes(b"x")
+    bundle.befehl_build(type("A", (), {"bundle": "aikido-kyu", "videos": str(tmp_path / "v"), "version": None,
+                                       "ohne_kodieren": True, "hinweis": ""}))
+
+
+def test_bau_mit_verwaistem_bundle_im_manifest(geheim, tmp_path, monkeypatch):
+    """Ein Bundle, das bundles.yaml nicht mehr nennt, bleibt im Manifest (seine Codes gelten), am Ende."""
+    m = bundle.manifest_lesen()
+    m["bundles"] = [{"id": "umbenannt", "version": 1, "titel": "t", "hinweis": "", "videos": []},
+                    {"id": "daitoryu-kyu", "version": 1, "titel": "t", "hinweis": "", "videos": []}]
+    bundle.manifest_schreiben(m)
+    _testbau(tmp_path, monkeypatch)
+    assert [b["id"] for b in bundle.manifest_lesen()["bundles"]] == ["aikido-kyu", "daitoryu-kyu", "umbenannt"]
+
+
 def test_bau_behaelt_codes_und_sperren_von_unterwegs(geheim, argon_klein, tmp_path, monkeypatch):
     """Ein Bau dauert Stunden: Was in der Zeit an Codes dazukommt oder gesperrt wird, bleibt so."""
     bundle.befehl_codes(_codes_args(1))
@@ -319,13 +340,7 @@ def test_bau_behaelt_codes_und_sperren_von_unterwegs(geheim, argon_klein, tmp_pa
         return verschluesselt(*a)
 
     monkeypatch.setattr(bundle, "verschluesselt", unterwegs)
-    monkeypatch.setattr(bundle, "bilder_der_kodierung", lambda *a: 1)
-    monkeypatch.setattr(bundle, "laufzeit", lambda pfad: None)
-    (tmp_path / "v" / "Aikido").mkdir(parents=True)
-    for n in range(1, 6):
-        (tmp_path / "v" / "Aikido" / f"{n}. Kyu.mkv").write_bytes(b"x")
-    bundle.befehl_build(type("A", (), {"bundle": "aikido-kyu", "videos": str(tmp_path / "v"), "version": None,
-                                       "ohne_kodieren": True, "hinweis": ""}))
+    _testbau(tmp_path, monkeypatch)
     assert set(bundle.manifest_lesen()["codes"]) == _csv_kennungen(geheim) - {alt}
 
 

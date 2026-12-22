@@ -22,6 +22,7 @@
   öffnen; `luecken` findet sie. Bau und Hochladen verlieren auch keine Codes und Sperren mehr, die währenddessen
   dazukamen. Fehlt der Schlüssel eines gebauten Bundles, hält das Werkzeug an, statt einen neuen anzulegen.
 - `tools/bundle.py build` mit unbekanntem Namen nennt die gültigen, statt mit einem Traceback abzubrechen.
+- `tools/bundle.py build` läuft auch, wenn das Manifest ein Bundle nennt, das `tools/bundles.yaml` nicht mehr hat.
 - `tools/kapitel.py` behält bei einem neuen Lauf den Beschnitt eines Videos und seinen Prüfvermerk
   (`pruefen_beschnitt`), die von Hand gesetzt sind (mitori-tools, Beschnitt). Vorher schrieb es den
   Beschnitt aus seinen Konstanten zurück, und ein für ein Video abgetrennter Block hing wieder am
