@@ -1,0 +1,17 @@
+# What is over a structure limit today (tools/structure-check.py). An entry may shrink,
+# never grow; a raised or new entry needs its reason in the PR. Rewrite with --update.
+# Lines: exclude<TAB>glob | path<TAB>function or - for the file<TAB>metric=value ...
+tests/test_bundle.py	-	lines=1422
+tools/bundle.py	-	lines=1057
+tools/bundle.py	befehl_build	ccn=18
+tools/bundle.py	befehl_build_paket	ccn=17
+tools/bundle.py	befehl_hochladen	ccn=32
+tools/daten.py	kana	ccn=17
+tools/daten.py	programm	ccn=37 nesting=5
+tools/daten.py	shinki_toho	ccn=16
+tools/kapitel.py	main	ccn=22
+tools/kommentare.py	einleitung	ccn=16
+tools/lexikon.py	main	ccn=17
+tools/paket.py	technik_fehler	ccn=18
+tools/paket.py	untertitel_fehler	ccn=16
+tools/paket.py	vorschau	ccn=20
