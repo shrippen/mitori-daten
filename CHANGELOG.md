@@ -14,6 +14,8 @@
   verschlüsselt dazu (SRT wird umgewandelt), das Manifest nennt sie am Video.
 - `tools/bundle.py luecken` nennt ausgegebene Codes, die nicht im Manifest stehen (gesperrt oder aus einem
   abgebrochenen Lauf): Datei und Zeile, nie den Code. Ändert nichts.
+- `tools/fragen.py` schreibt die Fragen an den Sensei (alle Einträge mit Status „klären“ in `KORREKTUREN.md`) als Druckseite
+  mit Platz für die Antworten.
 
 ### Behoben
 
