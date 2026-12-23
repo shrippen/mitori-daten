@@ -13,8 +13,8 @@ gehört zur App und liegt in `mitori-app/shinki/`. Die Videos liegen nie in eine
 |---|---|
 | `daten/` | Quell-YAML (`aikido.yaml`, `daitoryu.yaml`, `shinki-toho.yaml`, `begriffe.yaml`, `daitoryu-begriffe.yaml`); erzeugte YAMLs (`lexikon.yaml`, `shinki-toho-kommentare.yaml`, `videos.yaml`); Englisch (`englisch-*.yaml`); `aikido-vorbemerkung.tex`. |
 | `quellen/` | Originale (Prüfungsordnungen, Listen, PDFs), von `tools/kommentare.py` und `tools/lexikon.py` gelesen. |
-| `tools/` | `daten.py` (prüft + erzeugt `mitori-daten.json` und `*.lua`), `kommentare.py`, `lexikon.py`, `kapitel.py`, `bundle.py` (Video-Bundle-Encoder, auch für Lernpakete), `paket.py` (prüft Lernpakete, erzeugt ihren Inhalt und Entwürfe aus Untertiteln; Aufbau in `lernpakete.md`, die Pakete liegen außerhalb des Repos), `uebersetzung.py` (Prüfseite Deutsch–Englisch, Glossar dazu in `uebersetzung-glossar.md`). |
-| `tests/` | `test_daten.py` (Datenformat, Glossar, Wartezeiten), `test_bundle.py` (Bundle-Encoder), `test_paket.py` (Lernpakete), `test_uebersetzung.py` (Prüfseite). |
+| `tools/` | `daten.py` (prüft + erzeugt `mitori-daten.json` und `*.lua`), `kommentare.py`, `lexikon.py`, `kapitel.py`, `bundle.py` (Video-Bundle-Encoder, auch für Lernpakete), `paket.py` (prüft Lernpakete, erzeugt ihren Inhalt und Entwürfe aus Untertiteln; Aufbau in `lernpakete.md`, die Pakete liegen außerhalb des Repos), `uebersetzung.py` (Prüfseite Deutsch–Englisch, Glossar dazu in `uebersetzung-glossar.md`), `fragen.py` (Druckseite mit den offenen Fragen an den Sensei). |
+| `tests/` | `test_daten.py` (Datenformat, Glossar, Wartezeiten), `test_bundle.py` (Bundle-Encoder), `test_paket.py` (Lernpakete), `test_uebersetzung.py` (Prüfseite), `test_fragen.py` (Druckseite). |
 | `STAND` | Datenstand, den App und Heft anzeigen (`JJJJ.M.N`). |
 | `KORREKTUREN.md` | Offene Fragen zu den Daten, mit IDs (`A-…`, `D-…`, `S-…`) und Status. |
 
@@ -145,6 +145,12 @@ unterscheidet (im Glossar neben `de` das Feld `en`); `FORMAT` bleibt, weil nur F
 Zum Gegenprüfen schreibt `python3 tools/uebersetzung.py AUSGABE.html` eine Seite mit beiden Sprachen nebeneinander
 (offline lesbar, nicht einchecken).
 
+## Offene Fragen drucken
+
+`python3 tools/fragen.py` schreibt `build/fragen.html`: alle Einträge aus `KORREKTUREN.md` mit Status „klären“ oder
+der Notiz „Als Frage an Sensei notieren“, mit Platz für die Antworten (A4, offline lesbar). Ist die Antwort
+eingetragen, bekommt der Eintrag den Status „beantwortet“ und fällt weg; „erledigt“ ist er, wenn die Daten stimmen.
+
 ## Checks
 
 Vor jedem Commit:
@@ -155,6 +161,7 @@ python3 -m pytest -q tests
 python3 tools/kommentare.py > /dev/null
 python3 tools/lexikon.py > /dev/null
 git diff --exit-code -- daten/
+pipx run tools/structure-check.py
 ```
 
 Die CI macht dasselbe. `tools/kapitel.py` und das Packen echter Bundles brauchen die Videos und

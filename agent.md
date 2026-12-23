@@ -3,6 +3,8 @@
 Programmdaten, Quellen und Werkzeuge. `mitori-app` und `mitori-heft` binden das Repo
 als Submodul ein und pinnen einen Stand.
 
+Die gemeinsamen Regeln stehen in `RULES.md` (aus `regeln`, per `sync-rules.sh`), hier nur, was dieses Repo betrifft.
+
 - Programmdaten nur in `daten/*.yaml` ändern, dann `python3 tools/daten.py`; offene Fragen als `[ID]`,
   jede ID steht in `KORREKTUREN.md`.
 - `daten/shinki-toho-kommentare.yaml` und `daten/lexikon.yaml` sind erzeugt, nie von Hand bearbeiten.

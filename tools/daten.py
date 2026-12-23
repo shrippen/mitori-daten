@@ -114,6 +114,10 @@ def eintrag(text):
 
 # --- Korrekturliste ----------------------------------------------------------
 
+# Status in KORREKTUREN.md, bei denen die Daten noch die Marke tragen (offen, oder Antwort noch nicht eingearbeitet).
+MIT_MARKE = {"klären", "beantwortet"}
+
+
 def korrekturen(datei=WURZEL / "KORREKTUREN.md"):
     """Status je Frage-ID. Die Spalte heißt in jeder Tabelle „Status“; danach dürfen weitere
     folgen (z. B. „Entscheidung vom Owner“)."""
@@ -137,7 +141,7 @@ def pruefe_fragen(fragen, wo, ids):
     for f in fragen:
         if f not in ids:
             melde(f"{wo}: Frage {f} fehlt in KORREKTUREN.md")
-        elif ids[f] != "klären":
+        elif ids[f] not in MIT_MARKE:
             melde(f"{wo}: Frage {f} hat Status „{ids[f]}“; Marke aus den Daten nehmen oder Status ändern")
 
 
@@ -322,11 +326,11 @@ def glossar_schluessel(name):
 
 
 def offene_begriffe(ids):
-    """Begriffe in begriffe.yaml, deren Kanji eine offene Frage hat (Kommentar mit ID, Status klären)."""
+    """Begriffe in begriffe.yaml, deren Kanji eine offene Frage hat (Kommentar mit ID, Status aus MIT_MARKE)."""
     offen = set()
     for zeile in (DATEN / "begriffe.yaml").read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([^#:][^:]*):.*#.*?\b([ADS]-[A-Z0-9]+(?:-[A-Z0-9]+)*)", zeile)
-        if m and ids.get(m.group(2)) == "klären":
+        if m and ids.get(m.group(2)) in MIT_MARKE:
             offen.add(m.group(1).strip())
     return offen
 

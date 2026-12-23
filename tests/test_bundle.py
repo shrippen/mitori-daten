@@ -1,11 +1,14 @@
 """Checks of tools/bundle.py: codes, wrapping the key, encrypting files (the app reads the same)."""
 import copy
+import csv
+import functools
 import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -150,6 +153,222 @@ def test_code_mit_empfaenger(geheim):
     assert zeilen[0] == "code,datum,kennung,fuer"
     assert len(zeilen) == 3 and all(z.endswith(",Dojo Köln") for z in zeilen[1:])
     assert "Dojo" not in (geheim / "manifest.json").read_text(encoding="utf-8")
+
+
+def test_build_unbekanntes_bundle(geheim):
+    """Ein Tippfehler bekommt eine Meldung mit den gültigen Namen, keinen Absturz."""
+    args = type("A", (), {"bundle": "aikido-kuy", "videos": None, "version": None, "ohne_kodieren": True, "hinweis": ""})
+    with pytest.raises(SystemExit, match="unbekanntes Bundle aikido-kuy.*aikido-kyu"):
+        bundle.befehl_build(args)
+    assert not geheim.exists()
+
+
+def test_build_kaputtes_lernpaket_nennt_den_grund(geheim, lernpaket):
+    """Der Name stimmt, die Datei ist kein YAML: Die Meldung führt zur Datei, nicht zu einem Tippfehler."""
+    (bundle.paket.PAKETE / "shirakawa-1.yaml").write_text("titel: [", encoding="utf-8")
+    with pytest.raises(SystemExit, match="shirakawa-1.yaml"):
+        bundle.befehl_build(_paket_args(lernpaket[1]))
+
+
+def _codes_args(anzahl=2):
+    return type("A", (), {"bundle": "aikido-kyu", "anzahl": anzahl, "fuer": ""})
+
+
+def _csv_kennungen(geheim):
+    """Die Kennungen der ausgegebenen Codes (Liste), jede Zeile vollständig."""
+    with open(geheim / "codes" / "aikido-kyu.csv", newline="", encoding="utf-8") as f:
+        zeilen = list(csv.DictReader(f))
+    assert all(z["kennung"] == bundle.kennung(bundle.normalisiert(z["code"])) for z in zeilen)
+    return {z["kennung"] for z in zeilen}
+
+
+@pytest.fixture
+def argon_klein(monkeypatch):
+    monkeypatch.setattr(bundle, "umhuellt", functools.partial(bundle.umhuellt, **KLEIN))
+
+
+def test_abbruch_nach_dem_ersten_code(geheim, argon_klein, monkeypatch):
+    """Ein Lauf, der beim zweiten Code abbricht, gibt keinen aus, der nicht im Manifest steht."""
+    bundle.befehl_codes(_codes_args(1))
+    umhuellt, zahl = bundle.umhuellt, []
+
+    def bricht_ab(*a):
+        zahl.append(1)
+        if len(zahl) == 2:
+            raise KeyboardInterrupt
+        return umhuellt(*a)
+
+    monkeypatch.setattr(bundle, "umhuellt", bricht_ab)
+    with pytest.raises(KeyboardInterrupt):
+        bundle.befehl_codes(_codes_args(3))
+    assert _csv_kennungen(geheim) == set(bundle.manifest_lesen()["codes"])
+
+
+# Rechnen nur: Ein Abbruch darin ist einer in der Zeile, die sie aufruft.
+RECHNET = {"neuer_code", "pruefzeichen", "gruppiert", "kennung", "umhuellt", "<genexpr>", "repo_von"}
+ABBRUCH = 9
+
+
+def _bricht_ab_vor(zeile, befehl):
+    """Führt befehl in einem Kindprozess aus, der vor der n-ten Zeile von bundle.py hart endet (wie kill -9).
+    True, wenn er bis dahin kam."""
+    pid = os.fork()
+    if pid:
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == ABBRUCH
+    offen = [zeile]
+
+    def spur(rahmen, ereignis, _):
+        if rahmen.f_code.co_filename != bundle.__file__ or rahmen.f_code.co_name in RECHNET:
+            return None
+        if ereignis == "line":
+            offen[0] -= 1
+            if offen[0] < 0:
+                os._exit(ABBRUCH)
+        return spur
+
+    try:
+        sys.settrace(spur)
+        befehl()
+        os._exit(0)
+    finally:
+        os._exit(1)
+
+
+def test_abbruch_an_jeder_stelle(geheim, argon_klein):
+    """Wo auch immer der Lauf stirbt: Jeder Code in der Liste steht im Manifest und öffnet den Schlüssel."""
+    zeile = 0
+    while _bricht_ab_vor(zeile, lambda: bundle.befehl_codes(_codes_args())):
+        zeile += 1
+        if not (geheim / "codes" / "aikido-kyu.csv").exists():
+            continue
+        fehlen = _csv_kennungen(geheim) - set(bundle.manifest_lesen()["codes"])
+        assert not fehlen, f"Abbruch vor Zeile {zeile}: {len(fehlen)} Codes nicht im Manifest"
+    assert zeile > 10 and _csv_kennungen(geheim)
+    assert len((geheim / "schluessel" / "aikido-kyu.key").read_bytes()) == 32
+
+
+def test_angefangene_zeile_verdirbt_keinen_neuen_code(geheim, argon_klein):
+    """Der Rest eines alten, abgebrochenen Laufs am Ende der Liste hängt nicht vor dem nächsten Code."""
+    bundle.befehl_codes(_codes_args(1))
+    datei = geheim / "codes" / "aikido-kyu.csv"
+    datei.write_bytes(datei.read_bytes() + b"01234-")
+    bundle.befehl_codes(_codes_args(1))
+    letzte = datei.read_text(encoding="utf-8").splitlines()[-1].split(",")
+    assert letzte[2] == bundle.kennung(bundle.normalisiert(letzte[0]))
+
+
+def test_offene_anfuehrung_verschluckt_keinen_neuen_code(geheim, argon_klein):
+    """Endet der Rest mitten in einem Empfänger mit Komma, gehören die nächsten Codes nicht in dieses Feld."""
+    bundle.befehl_codes(_codes_args(1))
+    datei = geheim / "codes" / "aikido-kyu.csv"
+    datei.write_bytes(datei.read_bytes() + b'01234-,2026-01-01,abc,"Dojo, X')
+    bundle.befehl_codes(_codes_args(2))
+    with open(datei, newline="", encoding="utf-8") as f:
+        assert len(list(csv.reader(f))) == 5     # Kopf, alter Code, Rest, zwei neue
+
+
+def test_halbes_zeichen_am_ende_der_liste(geheim, argon_klein, capsys):
+    """Ein Rest, der mitten in einem Umlaut endet, macht die Liste nicht unlesbar, weder davor noch danach."""
+    bundle.befehl_codes(_codes_args(1))
+    datei = geheim / "codes" / "aikido-kyu.csv"
+    datei.write_bytes(datei.read_bytes() + "01234-,2026-01-01,abc,Dojo Kö".encode()[:-1])
+    bundle.befehl_luecken(None)
+    assert "1 von 2" in capsys.readouterr().out
+    bundle.befehl_codes(_codes_args(1))
+    datei.read_text(encoding="utf-8")
+    bundle.befehl_luecken(None)
+    assert "1 von 3" in capsys.readouterr().out
+
+
+def test_luecken_waehrend_codes_entstehen(geheim, argon_klein, monkeypatch, capsys):
+    """Kommt beim Lesen ein Code dazu, meldet luecken ihn nicht als ungültig."""
+    bundle.befehl_codes(_codes_args(1))
+    lesen = bundle.manifest_lesen
+
+    def danach():
+        m = lesen()
+        monkeypatch.setattr(bundle, "manifest_lesen", lesen)
+        bundle.befehl_codes(_codes_args(1))
+        return m
+
+    monkeypatch.setattr(bundle, "manifest_lesen", danach)
+    bundle.befehl_luecken(None)
+    assert "0 von" in capsys.readouterr().out
+
+
+def test_fehlender_schluessel_wird_nicht_ersetzt(geheim, argon_klein, tmp_path):
+    """Ein neuer Schlüssel öffnete weder die gebauten Videos noch gälten die alten Codes."""
+    _gebaut(geheim, tmp_path)
+    (geheim / "schluessel" / "aikido-kyu.key").unlink()
+    with pytest.raises(SystemExit, match="Schlüssel.*fehlt"):
+        bundle.befehl_codes(_codes_args(1))
+    assert not list((geheim / "schluessel").iterdir()) and not bundle.manifest_lesen()["codes"]
+
+
+def _testbau(tmp_path, monkeypatch):
+    """Baut aikido-kyu aus Attrappen, ohne ffmpeg."""
+    monkeypatch.setattr(bundle, "bilder_der_kodierung", lambda *a: 1)
+    monkeypatch.setattr(bundle, "laufzeit", lambda pfad: None)
+    (tmp_path / "v" / "Aikido").mkdir(parents=True)
+    for n in range(1, 6):
+        (tmp_path / "v" / "Aikido" / f"{n}. Kyu.mkv").write_bytes(b"x")
+    bundle.befehl_build(type("A", (), {"bundle": "aikido-kyu", "videos": str(tmp_path / "v"), "version": None,
+                                       "ohne_kodieren": True, "hinweis": ""}))
+
+
+def test_bau_mit_verwaistem_bundle_im_manifest(geheim, tmp_path, monkeypatch):
+    """Ein Bundle, das bundles.yaml nicht mehr nennt, bleibt im Manifest (seine Codes gelten), am Ende."""
+    m = bundle.manifest_lesen()
+    m["bundles"] = [{"id": "umbenannt", "version": 1, "titel": "t", "hinweis": "", "videos": []},
+                    {"id": "daitoryu-kyu", "version": 1, "titel": "t", "hinweis": "", "videos": []}]
+    bundle.manifest_schreiben(m)
+    _testbau(tmp_path, monkeypatch)
+    assert [b["id"] for b in bundle.manifest_lesen()["bundles"]] == ["aikido-kyu", "daitoryu-kyu", "umbenannt"]
+
+
+def test_bau_behaelt_codes_und_sperren_von_unterwegs(geheim, argon_klein, tmp_path, monkeypatch):
+    """Ein Bau dauert Stunden: Was in der Zeit an Codes dazukommt oder gesperrt wird, bleibt so."""
+    bundle.befehl_codes(_codes_args(1))
+    zeile = (geheim / "codes" / "aikido-kyu.csv").read_text(encoding="utf-8").splitlines()[1]
+    gesperrt, alt = zeile.split(",")[0], zeile.split(",")[2]
+    verschluesselt, einmal = bundle.verschluesselt, []
+
+    def unterwegs(*a):
+        if not einmal:
+            einmal.append(1)
+            bundle.befehl_codes(_codes_args(1))
+            bundle.befehl_sperren(type("A", (), {"code": gesperrt}))
+        return verschluesselt(*a)
+
+    monkeypatch.setattr(bundle, "verschluesselt", unterwegs)
+    _testbau(tmp_path, monkeypatch)
+    assert set(bundle.manifest_lesen()["codes"]) == _csv_kennungen(geheim) - {alt}
+
+
+def test_kaputter_schluessel_gibt_keine_codes(geheim, argon_klein):
+    """Ein beim Anlegen abgeschnittener Schlüssel umhüllte sonst Codes, die nichts öffnen."""
+    bundle.schluessel("aikido-kyu")
+    (geheim / "schluessel" / "aikido-kyu.key").write_bytes(b"")
+    with pytest.raises(SystemExit, match="Schlüssel"):
+        bundle.befehl_codes(_codes_args(1))
+
+
+def test_luecken_nennt_zeilen_nie_codes(geheim, argon_klein, capsys):
+    """Nur lesend: welche ausgegebenen Codes nicht im Manifest stehen (gesperrt oder abgebrochener Lauf)."""
+    bundle.befehl_codes(type("A", (), {"bundle": "aikido-kyu", "anzahl": 3, "fuer": "Dojo Muster"}))
+    zeilen = (geheim / "codes" / "aikido-kyu.csv").read_text(encoding="utf-8").splitlines()
+    m = bundle.manifest_lesen()
+    del m["codes"][zeilen[2].split(",")[2]]
+    bundle.manifest_schreiben(m)
+    vorher = {p: p.read_bytes() for p in geheim.rglob("*") if p.is_file()}
+    capsys.readouterr()
+
+    bundle.befehl_luecken(None)
+    aus = capsys.readouterr().out
+    assert "aikido-kyu.csv Zeile 3 " in aus and "Zeile 2 " not in aus and "Zeile 4 " not in aus
+    assert "1 von 3" in aus
+    assert "Muster" not in aus and not any(z.split(",")[0] in aus for z in zeilen[1:])
+    assert {p: p.read_bytes() for p in geheim.rglob("*") if p.is_file()} == vorher
 
 
 def test_upload_nur_verschluesselt(tmp_path):
@@ -519,6 +738,30 @@ def test_videos_vor_dem_manifest(geheim, tmp_path, monkeypatch):
     assert v["url"] == "https://v.example/m/aikido-kyu/1/aikido-k5.mvb"
     assert v["kapitel"] == bundle.schnittpunkte("aikido/k5")
     assert "url" not in bundle.manifest_lesen()["bundles"][0]["videos"][0]    # die Adresse hängt am Server
+
+
+def test_hochladen_nimmt_codes_und_sperren_von_unterwegs(geheim, argon_klein, tmp_path, monkeypatch):
+    """Das Kopieren dauert: Ein Code von unterwegs gilt, ein gesperrter nicht."""
+    bundle.befehl_codes(_codes_args(1))
+    gesperrt = (geheim / "codes" / "aikido-kyu.csv").read_text(encoding="utf-8").splitlines()[1].split(",")
+    hinaus = []
+
+    def kopieren(*a, **k):
+        if not hinaus:
+            bundle.befehl_codes(_codes_args(1))
+            bundle.befehl_sperren(type("A", (), {"code": gesperrt[0]}))
+
+    _gebaut(geheim, tmp_path)
+    _echt(geheim)
+    monkeypatch.setattr(bundle, "verifiziert", lambda i: [])
+    monkeypatch.setattr(bundle, "videos_kopieren", kopieren)
+    monkeypatch.setattr(bundle, "adressen_fehler", lambda m, basis: [])
+    monkeypatch.setattr(bundle, "manifest_ersetzen", lambda daten, token: hinaus.append(json.loads(daten)))
+    monkeypatch.setattr(bundle.shutil, "which", lambda name: name)
+    for name in ("video-basis", "video-ziel", "gitea-token"):
+        (geheim / name).write_text("x")
+    bundle.befehl_hochladen(type("A", (), {"nur_manifest": False, "verband_stimmt_zu": True, "probe": False}))
+    assert set(hinaus[0]["codes"]) == _csv_kennungen(geheim) - {gesperrt[2]}
 
 
 @rsync
@@ -1178,3 +1421,89 @@ def test_paket_testbau_wird_nicht_hochgeladen(geheim, lernpaket, monkeypatch):
     _gebaut_paket(lernpaket)
     with pytest.raises(SystemExit, match="Testbau"):
         bundle.befehl_hochladen(type("A", (), {"nur_manifest": False, "verband_stimmt_zu": True, "probe": False}))
+
+
+# ── Manifest weg, zwei Läufe, entferntes Bundle ──
+
+@pytest.fixture
+def server(geheim, tmp_path, argon_klein, monkeypatch):
+    """Ein gebautes Bundle, bereit zum Hochladen ohne Netz und Programme; die Liste füllt sich mit den Manifesten
+    in der Reihenfolge, in der sie beim Server ankommen."""
+    _gebaut(geheim, tmp_path)
+    _echt(geheim)
+    for name in ("video-basis", "video-ziel", "gitea-token"):
+        (geheim / name).write_text("x")
+    monkeypatch.setattr(bundle.shutil, "which", lambda name: name)
+    monkeypatch.setattr(bundle, "verifiziert", lambda i: [])
+    monkeypatch.setattr(bundle, "videos_kopieren", lambda *a, **k: None)
+    monkeypatch.setattr(bundle, "adressen_fehler", lambda m, basis: [])
+    da = []
+    monkeypatch.setattr(bundle, "hochladen", lambda paket_, version, name, daten, token: da.append(json.loads(daten)))
+    return da
+
+
+def _hochladen(nur_manifest=False):
+    bundle.befehl_hochladen(type("A", (), {"nur_manifest": nur_manifest, "verband_stimmt_zu": True, "probe": False}))
+
+
+@pytest.mark.parametrize("befehl", [
+    lambda: bundle.befehl_codes(_codes_args(1)),
+    lambda: _hochladen(nur_manifest=True),
+    lambda: bundle.befehl_luecken(None)])
+def test_fehlendes_manifest_faengt_nicht_leer_an(geheim, server, befehl):
+    """Liegen Code-Listen da, gab es ein Manifest: Ein leeres machte alle ausgegebenen Codes ungültig."""
+    bundle.befehl_codes(_codes_args(2))
+    (geheim / "manifest.json").unlink()
+    vorher = (geheim / "codes" / "aikido-kyu.csv").read_bytes()
+    with pytest.raises(SystemExit, match="manifest.json fehlt.*Sicherung"):
+        befehl()
+    assert not (geheim / "manifest.json").exists() and not server
+    assert (geheim / "codes" / "aikido-kyu.csv").read_bytes() == vorher
+
+
+def test_zweites_hochladen_wartet(geheim, server, monkeypatch, capfd):
+    """Der erste Lauf wiederholt gerade: Der zweite kommt danach dran, sein neuer Code bleibt auf dem Server."""
+    ankommen, versuche, zweiter = bundle.hochladen, [], threading.Thread(target=_hochladen, args=(True,), daemon=True)
+
+    def erst_ohne_netz(*a):
+        versuche.append(1)
+        if len(versuche) == 1:
+            raise OSError("kein Netz")
+        ankommen(*a)
+
+    def pause(sekunden):
+        bundle.befehl_codes(_codes_args(1))     # Codes gehen auch, während hochgeladen wird
+        zweiter.start()
+        zweiter.join(0.5)
+
+    monkeypatch.setattr(bundle, "hochladen", erst_ohne_netz)
+    monkeypatch.setattr(bundle.time, "sleep", pause)
+    _hochladen(nur_manifest=True)
+    zweiter.join(10)
+    assert not zweiter.is_alive() and len(server) == 2
+    assert set(server[-1]["codes"]) == _csv_kennungen(geheim)
+    assert "wartet" in capfd.readouterr().err
+
+
+def test_entferntes_bundle_sperrt_das_hochladen_nicht(geheim, server):
+    """Neu bauen ließe es sich nicht; seine Dateien und Codes gelten mit den Schnittpunkten im Manifest weiter."""
+    m = bundle.manifest_lesen()
+    m["bundles"][0]["id"] = "umbenannt"
+    m["bundles"][0]["videos"][0]["kapitel"].pop()     # wie eine Technik, die seit dem Bau dazukam
+    bundle.manifest_schreiben(m)
+    _hochladen()
+    assert [b["id"] for b in server[-1]["bundles"]] == ["umbenannt"]
+    zeile = next(z for z in bundle.stand_zeilen() if z.startswith("umbenannt: Version 1"))
+    assert "nicht mehr in bundles.yaml" in zeile
+    assert "nicht mehr" not in next(z for z in bundle.stand_zeilen() if z.startswith("aikido-kyu"))
+
+
+def test_stand_nennt_ein_unlesbares_lernpaket(geheim, server, monkeypatch):
+    """Ein Tippfehler in seiner Datei heißt nicht, dass es das Paket nicht mehr gibt."""
+    m = bundle.manifest_lesen()
+    m["bundles"][0]["id"] = "shirakawa-1"
+    bundle.manifest_schreiben(m)
+    monkeypatch.setattr(bundle.paket, "laden", lambda: ({}, ["shirakawa-1.yaml: kein gültiges YAML"]))
+    zeilen = bundle.stand_zeilen()
+    assert "shirakawa-1.yaml: kein gültiges YAML" in zeilen
+    assert not any("nicht mehr" in z for z in zeilen)

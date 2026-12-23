@@ -2,6 +2,7 @@ name: Checks
 
 # The checks of every commit:
 #   generated YAML up to date (daten/shinki-toho-kommentare.yaml, daten/lexikon.yaml)
+#   structure limits (tools/structure-check.py, structure.baseline)
 #   Datenformat (tools/daten.py, pytest für daten, Bundle)
 #   Ein Tag v<Stand> passt zur Datei STAND
 # Local only: tools/kapitel.py und das Packen echter Bundles (brauchen die Videos).
@@ -51,10 +52,16 @@ jobs:
 
       - name: Install Python, PyNaCl, poppler
         run: |
-          pacman -Syu --noconfirm --needed git python python-yaml python-pytest python-pynacl \
+          pacman -Syu --noconfirm --needed git python python-pipx python-yaml python-pytest python-pynacl \
             poppler poppler-data
 
       - uses: actions/checkout@v7
+
+      # The container runs as root on a foreign checkout; the check reads `git ls-files`.
+      - name: Structure limits
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          pipx run tools/structure-check.py
 
       - name: Daten-Tests
         run: python3 -m pytest -q tests

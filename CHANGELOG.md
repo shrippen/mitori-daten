@@ -12,13 +12,33 @@
   Lernpaket-Entwurfs am Video zu prüfen.
 - Lernpakete mit Untertiteln: `untertitel` je Video im Paket; `tools/bundle.py` legt jede Spur als WebVTT
   verschlüsselt dazu (SRT wird umgewandelt), das Manifest nennt sie am Video.
+- `tools/bundle.py luecken` nennt ausgegebene Codes, die nicht im Manifest stehen (gesperrt oder aus einem
+  abgebrochenen Lauf): Datei und Zeile, nie den Code. Ändert nichts.
+- `tools/fragen.py` schreibt die Fragen an den Sensei (Einträge in `KORREKTUREN.md` mit Status „klären“ oder der Notiz
+  „Als Frage an Sensei notieren“) als Druckseite mit Platz für die Antworten.
+- `KORREKTUREN.md` kennt den Status „beantwortet“: Antwort eingetragen, Daten noch zu ändern. `tools/daten.py` lässt die
+  ID so lange in den Daten, `tools/fragen.py` druckt die Frage nicht mehr.
 
 ### Behoben
 
+- `tools/bundle.py codes` gibt keinen Code mehr aus, der nicht gilt: Er kommt erst ins Manifest, dann in die
+  Liste. Vorher waren nach einem Abbruch (z. B. Zeitlimit in mitori-tools) Codes in der Liste, die nichts
+  öffnen; `luecken` findet sie. Bau und Hochladen verlieren auch keine Codes und Sperren mehr, die währenddessen
+  dazukamen. Fehlt der Schlüssel eines gebauten Bundles, hält das Werkzeug an, statt einen neuen anzulegen.
+- `tools/bundle.py build` mit unbekanntem Namen nennt die gültigen, statt mit einem Traceback abzubrechen.
+- `tools/bundle.py build` läuft auch, wenn das Manifest ein Bundle nennt, das `tools/bundles.yaml` nicht mehr hat.
+  Auch `hochladen` geht dann weiter, und `stand` zeigt das Bundle: Seine Codes gelten weiter.
+- `tools/bundle.py` hält an, wenn `manifest.json` fehlt, aber Code-Listen da sind. Vorher fing es leer an, und das
+  nächste Hochladen machte alle ausgegebenen Codes ungültig.
+- Ein zweites `tools/bundle.py hochladen` wartet auf das erste. Vorher konnte das ältere Manifest das neuere ersetzen.
 - `tools/kapitel.py` behält bei einem neuen Lauf den Beschnitt eines Videos und seinen Prüfvermerk
   (`pruefen_beschnitt`), die von Hand gesetzt sind (mitori-tools, Beschnitt). Vorher schrieb es den
   Beschnitt aus seinen Konstanten zurück, und ein für ein Video abgetrennter Block hing wieder am
   gemeinsamen Anker.
+- `tools/kapitel.py` behält bei einem neuen Lauf jede Stelle ohne `pruefen: true`, auch die in mitori-tools
+  korrigierten. Vorher überschrieb es alle Zeiten. `--nur <video> --neu` erkennt alle neu, für ein Video mit neuer Zeitlinie.
+- `tools/kapitel.py` liest ein ersetztes Video neu. Vorher kamen die Texte der alten Datei aus dem Zwischenspeicher.
+- `tools/kapitel.py --nur` mit unbekanntem Video endet mit einem Fehler und nennt die gültigen.
 
 ## [2026.11.1] — 2026-11-07
 

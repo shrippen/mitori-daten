@@ -1,13 +1,14 @@
 # Korrekturen und offene Fragen
 
 Befunde aus dem Abgleich der Vorlagen. Jeder Befund hat eine ID; dieselbe ID steht in
-`daten/*.lua` am betroffenen Eintrag, solange er offen ist (Status *klären*), und erscheint
-im Entwurf des Hefts (`./build.sh entwurf`) als rote Marke. Befunde mit Status *sicher* oder
+`daten/*.yaml` am betroffenen Eintrag, solange die Daten nicht geändert sind (Status *klären* oder *beantwortet*), und erscheint
+im Entwurf des Hefts (`heft/build.sh entwurf` in `mitori-heft`) als rote Marke. Befunde mit Status *sicher* oder
 *Schreibweise* sind in den Daten bereits umgesetzt und tragen keine Marke. Ist ein Befund geklärt: Daten ändern, ID dort
 entfernen, hier den Status auf **erledigt** setzen.
 
 **Status:** *sicher* = offensichtlicher Fehler, Vorschlag übernommen ·
 *klären* = Vorlagen widersprechen sich, Entscheidung durch Sensei/Lehrer nötig ·
+*beantwortet* = Antwort eingetragen, Daten noch zu ändern ·
 *Schreibweise* = nur Umschrift/Kanji-Variante, Inhalt gleich.
 
 **Dokumente**
@@ -88,7 +89,7 @@ die Übersichtstabelle der Kommentare (OK S. 2–3) ab; OT und der Fließtext zu
 
 | ID     | Dokument und Stelle                                                                                  | Bisher                                                                                                                                                                                        | Vorschlag                                                        | Begründung                                                                                                                            | Status       | Entscheidung vom Owner                                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| A-X-01 | KL und DL                                                                                            | 切り落とし (KL S. 1)/切り落し, 隅落とし (KL S. 1)/隅落し, 入身投げ/入り身投げ (KL S. 4 Juji-irimi-nage, DL S. 2 Ryo-kata-dori), 袈裟懸け (KL S. 2)/袈裟掛け (DL S. 1), 巻き嵐 (DL S. 1 Gyaku-hanmi)/巻嵐 (DL S. 1 Katate-muna-dori) | im Heft je eine Form (`daten/begriffe.lua`)                      | eine Schreibweise je Begriff                                                                                                          | Schreibweise | Als Frage an Sensei notieren                                                                                              |
+| A-X-01 | KL und DL                                                                                            | 切り落とし (KL S. 1)/切り落し, 隅落とし (KL S. 1)/隅落し, 入身投げ/入り身投げ (KL S. 4 Juji-irimi-nage, DL S. 2 Ryo-kata-dori), 袈裟懸け (KL S. 2)/袈裟掛け (DL S. 1), 巻き嵐 (DL S. 1 Gyaku-hanmi)/巻嵐 (DL S. 1 Katate-muna-dori) | im Heft je eine Form (`daten/begriffe.yaml`)                      | eine Schreibweise je Begriff                                                                                                          | Schreibweise | Als Frage an Sensei notieren                                                                                              |
 | A-X-02 | PO, KL, DL                                                                                           | Groß-/Kleinschreibung und Bindestriche wechseln (Kamae-Undo, Jiyu-Waza, Katate-Katate-dori …)                                                                                                 | einheitlich: erstes Wort groß, Rest klein, Teile mit Bindestrich | Lesbarkeit                                                                                                                            | Schreibweise | Erstes Wort groß, Rest klein, Teile mit Bindestrich                                                                       |
 | A-X-03 | DL S. 1–2, Zusätze „kote-hineri“ (Ai-hanmi 2. Dan, Gyaku-hanmi 3. Dan, Yokomen 3. Dan, Tsuki 2. Dan) | 篭手（小手）                                                                                                                                                                                        | 小手                                                               | Doppelangabe                                                                                                                          | Schreibweise | Als Frage an Sensei notieren                                                                                              |
 | A-X-04 | PO S. 4, Sonstige Techniken (Kyu); PO S. 6, Futari-gake (Dan)                                        | Kyu „Futari-gake“, Dan „Futari-gake (2 Angreifer)“                                                                                                                                            | beide gleich benennen?                                           | derselbe Angriff? In der Technik-Landkarte (bis 1. Dan) zwei Spalten; eine Angleichung ändert die Ids (Videostellen, Übungsprotokoll) | klären       | Beide gleich benennen, ohne das (2 Angreifer). Dann auch einheitlich machen mit San'nin-gake dann auch ohne (3 Angreifer) |
@@ -123,7 +124,7 @@ die Übersichtstabelle der Kommentare (OK S. 2–3) ab; OT und der Fließtext zu
 
 | ID     | Dokument und Stelle | Bisher      | Vorschlag                                                      | Begründung                                                                                                               | Status | Entscheidung vom Owner       |
 | ------ | ------------------- | ----------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------ | ---------------------------- |
-| D-X-01 | DK, DD              | keine Kanji | Vorschläge aus `daten/daitoryu-begriffe.lua`, im Heft hellgrau | müssen von einem Lehrer bestätigt werden; ohne Vorschlag: Karimata, Hô-daoshi, Seori (Liste: `build/fehlende-kanji.txt`) | klären | Als Bitte an Sensei notieren |
+| D-X-01 | DK, DD              | keine Kanji | Vorschläge aus `daten/daitoryu-begriffe.yaml`, im Heft hellgrau | müssen von einem Lehrer bestätigt werden; ohne Vorschlag: Karimata, Hô-daoshi, Seori (Liste: `build/daten/fehlende-kanji.txt`) | klären | Als Bitte an Sensei notieren |
 
 ## Videos (Kapitel ↔ Techniken)
 

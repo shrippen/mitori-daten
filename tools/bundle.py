@@ -11,6 +11,7 @@ Aufruf aus dem Projektordner:
   python3 tools/bundle.py verifizieren [aikido-kyu]          entschlüsselt alles, prüft Größe, sha256, Bilderzahl
   python3 tools/bundle.py codes aikido-kyu --anzahl 50 --fuer "Dojo Köln"   Lizenzen: CSV, Einträge im Manifest
   python3 tools/bundle.py sperren 7KQ2M-X9HDV-3TAPR-WE6YT    Eintrag eines Codes aus dem Manifest
+  python3 tools/bundle.py luecken                            nur lesend: ausgegebene Codes, die nicht im Manifest stehen
   python3 tools/bundle.py pruefen 7KQ2M-X9HDV-3TAPR-WE6YT    öffnet den Schlüssel wie die App
   python3 tools/bundle.py hochladen --probe                  zeigt, was hochginge
   python3 tools/bundle.py hochladen --verband-stimmt-zu [--nur-manifest]   Videos zu Caddy, Manifest zu Gitea
@@ -39,9 +40,14 @@ MITORI_BUNDLE_GEHEIM (Standard ../mitori-bundle-geheim; darin eine README.md mit
   codes/<bundle>.csv           Code, Datum, Kennung im Manifest, für wen (die Lizenz; für den Verband)
   aus/<bundle>/<version>/      die verschlüsselten Dateien zum Hochladen
   manifest.json                das Manifest (öffentlich: verrät weder Codes noch Schlüssel)
+  manifest.sperre              hält Läufe auseinander, die Manifest, Codes oder Schlüssel ändern
+  hochladen.sperre             ein zweites `hochladen` wartet auf das erste; Codes entstehen trotzdem weiter
   gitea-token                  Token für den Upload des Manifests (Paket schreiben)
   video-basis                  Adresse des Video-Ordners: https://videos.example.org/mitori
   video-ziel                   derselbe Ordner für rsync: user@server:/srv/mitori-videos
+
+Ein Code kommt erst ins Manifest, dann in die CSV: Stirbt der Lauf dazwischen, stehen im Manifest
+Einträge, deren Codes niemand kennt, aber nie in der CSV ein Code, der nichts öffnet.
 
 Welche Videos ein Bundle hat: tools/bundles.yaml. Beschnitt wie in mitori-daten.json
 (`beschnitt`: Schwarz oben und unten mit den eingebrannten Titeln fällt weg), HEVC hoher Qualität;
@@ -88,9 +94,12 @@ Braucht PyNaCl (libsodium), PyYAML; build braucht ffmpeg.
 """
 import argparse
 import base64
+import contextlib
 import csv
 import datetime
+import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -116,6 +125,8 @@ GITEA = "https://git.arianw.de/api/packages/shrippen/generic"
 MANIFEST_FORMAT = 2
 VIDEO_BASIS = "video-basis"
 VIDEO_ZIEL = "video-ziel"
+SPERRE_MANIFEST = "manifest.sperre"
+SPERRE_HOCHLADEN = "hochladen.sperre"
 ORIGINALE = str(WURZEL.parent / "Mitori Videos")
 LERNVIDEOS = str(WURZEL.parent / "Mitori Lernvideos")
 INHALT = "inhalt.mvb"                           # der Inhalt eines Lernpakets, verschlüsselt wie ein Video
@@ -136,6 +147,8 @@ BLOCK = 1 << 20                                 # Klartext je Block
 TAG = 16
 ARGON_T = 3
 ARGON_M = 64 * 1024                             # KiB
+SCHLUESSEL_LAENGE = 32
+CSV_KOPF = ["code", "datum", "kennung", "fuer"]
 
 
 # ── Codes ──
@@ -263,6 +276,37 @@ def verschluesselt_pruefen(pfad):
             sys.exit(f"bundle: {pfad} ist nicht verschlüsselt, nichts wird hochgeladen")
 
 
+def atomar_schreiben(pfad, daten):
+    """Ganz oder gar nicht, nur für den Besitzer: erst unter einem Nebennamen auf die Platte, dann umbenennen."""
+    tmp = pfad.with_name(pfad.name + ".tmp")
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(daten)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(pfad)
+
+    # Auch der neue Name muss auf der Platte sein, bevor die nächste Datei folgt (erst Manifest, dann CSV).
+    ordner = os.open(pfad.parent, os.O_RDONLY)
+    try:
+        os.fsync(ordner)
+    finally:
+        os.close(ordner)
+
+
+@contextlib.contextmanager
+def sperre(name=SPERRE_MANIFEST):
+    """Hält andere Läufe an: Zwischen Lesen und Schreiben darf keiner Codes ausgeben oder sperren."""
+    geheim_pruefen()
+    with open(GEHEIM / name, "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:     # ein Upload dauert lange: sagen, warum nichts geschieht
+            print(f"bundle: wartet auf einen anderen Lauf ({name})", file=sys.stderr, flush=True)
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def manifest_lesen():
     p = GEHEIM / "manifest.json"
     if p.exists():
@@ -271,25 +315,35 @@ def manifest_lesen():
         m.pop("basis", None)
         m.setdefault("lernpakete", [])
         return m
+    # Listen ohne Manifest: Es ging verloren. Ein leeres nähme beim Hochladen alle ausgegebenen Codes weg.
+    if any((GEHEIM / "codes").glob("*.csv")):
+        sys.exit(f"bundle: {p} fehlt, aber unter codes/ liegen Listen; das Manifest aus der Sicherung zurückholen "
+                 "(gab es nie eines: die Listen weglegen)")
     return {"format": MANIFEST_FORMAT, "bundles": [], "lernpakete": [], "codes": {}}
 
 
 def manifest_schreiben(m):
     geheim_pruefen()
-    p = GEHEIM / "manifest.json"
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(m, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    tmp.replace(p)
+    text = json.dumps(m, ensure_ascii=False, indent=1) + "\n"
+    atomar_schreiben(GEHEIM / "manifest.json", text.encode())
 
 
 def schluessel(bundle):
     geheim_pruefen()
     p = GEHEIM / "schluessel" / f"{bundle}.key"
-    if not p.exists():
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(secrets.token_bytes(32))
-        os.chmod(p, 0o600)
-    return p.read_bytes()
+    with sperre():
+        if not p.exists():
+            # Ein neuer öffnete weder die gebauten Videos, noch gälten für neue Videos die alten Codes.
+            m = manifest_lesen()
+            if bundle in {x["id"] for x in eintraege(m)} | {c["bundle"] for c in m["codes"].values()}:
+                sys.exit(f"bundle: Schlüssel {p} fehlt, {bundle} ist aber gebaut oder hat Codes; aus der Sicherung holen")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            atomar_schreiben(p, secrets.token_bytes(SCHLUESSEL_LAENGE))
+    k = p.read_bytes()
+    # Ein Rest aus einem abgebrochenen Lauf: Codes damit öffneten kein Video.
+    if len(k) != SCHLUESSEL_LAENGE:
+        sys.exit(f"bundle: Schlüssel {p} ist beschädigt ({len(k)} statt {SCHLUESSEL_LAENGE} Byte)")
+    return k
 
 
 def vorhandener_schluessel(bundle):
@@ -331,6 +385,14 @@ def definitionen():
         if not ID.fullmatch(b["id"]):
             sys.exit(f"bundles.yaml: Id „{b['id']}“ nur aus a-z, 0-9 und Bindestrichen")
     return {b["id"]: b for b in liste}
+
+
+def bekannt_pruefen(bundle_id):
+    """Ein Tippfehler im Namen hält an, bevor etwas entsteht."""
+    pakete, lesefehler = paket.laden()     # ein unlesbares Paket fehlt in pakete, der Name kann stimmen
+    namen = [*definitionen(), *sorted(pakete)]
+    if bundle_id not in namen:
+        sys.exit("; ".join([f"bundle: unbekanntes Bundle {bundle_id}", f"es gibt {', '.join(namen)}", *lesefehler]))
 
 
 def videodaten():
@@ -446,6 +508,7 @@ def neue_version(args, alt, bundle_id):
 
 
 def befehl_build(args):
+    bekannt_pruefen(args.bundle)
     geheim_pruefen()
     fertig = getattr(args, "fertig", False)
     if args.bundle in paket_ids():
@@ -485,9 +548,13 @@ def befehl_build(args):
         videos.append({"video": v, "datei": datei, "groesse": groesse, "sha256": sha, "klar": klargroesse,
                        "beschnitten": fertig or not args.ohne_kodieren, "bilder": zahl, "kapitel": kapitel})
     eintrag = {"id": b["id"], "version": version, "titel": b["titel"], "videos": videos, "hinweis": args.hinweis or ""}
-    m["bundles"] = [x for x in m["bundles"] if x["id"] != b["id"]] + [eintrag]
-    m["bundles"].sort(key=lambda x: list(definitionen()).index(x["id"]))
-    manifest_schreiben(m)
+    with sperre():
+        m = manifest_lesen()     # neu: Während des Baus können Codes dazugekommen oder gesperrt sein.
+        m["bundles"] = [x for x in m["bundles"] if x["id"] != b["id"]] + [eintrag]
+        # Wie in bundles.yaml; was dort nicht mehr steht (umbenannt, entfernt), kommt ans Ende.
+        folge = {name: i for i, name in enumerate(definitionen())}
+        m["bundles"].sort(key=lambda x: folge.get(x["id"], len(folge)))
+        manifest_schreiben(m)
     print(f"bundle: {b['id']} Version {version}, {len(videos)} Dateien → {aus}", file=sys.stderr)
 
 
@@ -578,8 +645,10 @@ def befehl_build_paket(args):
                "inhalt": {"datei": INHALT, "format": paket.FORMAT, "groesse": groesse, "sha256": sha,
                           "klar": klargroesse},
                "hinweis": args.hinweis or ""}
-    m["lernpakete"] = sorted([x for x in m["lernpakete"] if x["id"] != pid] + [eintrag], key=lambda x: x["id"])
-    manifest_schreiben(m)
+    with sperre():
+        m = manifest_lesen()     # neu, wie in befehl_build
+        m["lernpakete"] = sorted([x for x in m["lernpakete"] if x["id"] != pid] + [eintrag], key=lambda x: x["id"])
+        manifest_schreiben(m)
     print(f"bundle: {pid} Version {version}, {len(videos)} Videos und Inhalt → {aus}", file=sys.stderr)
 
 
@@ -714,53 +783,90 @@ def stand_zeilen():
     for c in m["codes"].values():
         codes[c["bundle"]] = codes.get(c["bundle"], 0) + 1
     gebaut = {x["id"]: x for x in eintraege(m)}
+    pakete, lesefehler = paket.laden()
     zeilen = []
-    for bundle_id in [*definitionen(), *paket_ids()]:
+    bekannt = [*definitionen(), *sorted(pakete)]
+    for bundle_id in dict.fromkeys([*bekannt, *gebaut]):     # auch Entfernte: Ihre Codes gelten weiter
         x = gebaut.get(bundle_id)
         if not x:
             zeilen.append(f"{bundle_id}: nicht gebaut")
             continue
         mib = sum(v["groesse"] for v in x["videos"]) / (1 << 20)
         test = ", Testbau (unbeschnitten)" if ist_testbau(x) else ""
+        # Mit einem Lesefehler kann es das unlesbare Lernpaket sein.
+        weg = "" if bundle_id in bekannt or lesefehler else ", nicht mehr in bundles.yaml oder den Lernpaketen"
         zeilen.append(f"{bundle_id}: Version {x['version']}, {len(x['videos'])} Dateien, {mib:.0f} MiB, "
-                      f"{codes.get(bundle_id, 0)} Codes{test}")
-    return zeilen
+                      f"{codes.get(bundle_id, 0)} Codes{test}{weg}")
+    return zeilen + lesefehler
 
 
 def befehl_stand(args):
     print("\n".join(stand_zeilen()))
 
 
+def csv_mit(datei, zeilen):
+    """Der neue Inhalt der Code-Liste: der alte, dazu die Zeilen."""
+    alt = datei.read_bytes() if datei.exists() else b""
+    if alt and not alt.endswith(b"\n"):     # Rest eines abgebrochenen Laufs, nicht vor den nächsten Code hängen
+        alt = alt.decode(errors="replace").encode()     # ein halbes Zeichen machte die Liste unlesbar
+        alt += b'"\r\n' if alt.count(b'"') % 2 else b"\r\n"     # auch ein offenes Feld schließen
+    neu = io.StringIO(newline="")
+    csv.writer(neu).writerows(zeilen if alt else [CSV_KOPF, *zeilen])
+    return alt + neu.getvalue().encode()
+
+
 def befehl_codes(args):
-    if args.bundle not in definitionen() and args.bundle not in paket_ids():
-        sys.exit(f"bundle: unbekanntes Bundle {args.bundle}")
-    m = manifest_lesen()
+    bekannt_pruefen(args.bundle)
     k = schluessel(args.bundle)
     fuer = getattr(args, "fuer", "") or ""
     datei = GEHEIM / "codes" / f"{args.bundle}.csv"
     datei.parent.mkdir(parents=True, exist_ok=True)
-    neu = not datei.exists()
-    with open(datei, "a", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        if neu:
-            w.writerow(["code", "datum", "kennung", "fuer"])
-        for _ in range(args.anzahl):
-            code = neuer_code()
-            m["codes"][kennung(code)] = umhuellt(code, args.bundle, k)
-            w.writerow([gruppiert(code), datetime.date.today().isoformat(), kennung(code), fuer])
-    os.chmod(datei, 0o600)
-    manifest_schreiben(m)
+    heute = datetime.date.today().isoformat()
+
+    # Das Langsame zuerst: Bricht es ab, ist noch nichts ausgegeben.
+    neue = [neuer_code() for _ in range(args.anzahl)]
+    eintraege_ = {kennung(code): umhuellt(code, args.bundle, k) for code in neue}
+    zeilen = [[gruppiert(code), heute, kennung(code), fuer] for code in neue]
+
+    with sperre():
+        m = manifest_lesen()
+        m["codes"].update(eintraege_)
+        manifest_schreiben(m)
+        atomar_schreiben(datei, csv_mit(datei, zeilen))     # erst jetzt: ein Code in der Liste gilt immer
     print(f"bundle: {args.anzahl} Codes für {args.bundle} → {datei}", file=sys.stderr)
+
+
+def befehl_luecken(args):
+    """Ausgegebene Codes ohne Eintrag im Manifest: gesperrt, oder ihr Lauf brach ab (bis 2026.11.1 möglich).
+    Ändert nichts und nennt nur Zeilen, nie Codes oder Empfänger."""
+    # Erst die Listen, dann das Manifest: Ein Code, der gerade entsteht, steht dort schon.
+    zeilen = []
+    for datei in sorted((GEHEIM / "codes").glob("*.csv")):
+        with open(datei, newline="", encoding="utf-8", errors="replace") as f:
+            leser = csv.reader(f)
+            zeilen += [(f"{datei.name} Zeile {leser.line_num}", z) for z in leser if z and z != CSV_KOPF]
+    im_manifest = manifest_lesen()["codes"]
+
+    fehlen = 0
+    for ort, z in zeilen:
+        code = normalisiert(z[0])
+        if code and kennung(code) in im_manifest:
+            continue
+        fehlen += 1
+        datum = f" ({z[1]})" if code and len(z) > 1 else ""
+        print(f"{ort}{datum}: {'nicht im Manifest' if code else 'kein vollständiger Code'}")
+    print(f"{fehlen} von {len(zeilen)} Codes stehen nicht im Manifest (gesperrt oder abgebrochener Lauf)")
 
 
 def befehl_sperren(args):
     code = normalisiert(args.code)
     if not code:
         sys.exit("bundle: kein gültiger Code")
-    m = manifest_lesen()
-    if m["codes"].pop(kennung(code), None) is None:
-        sys.exit("bundle: Code steht nicht im Manifest")
-    manifest_schreiben(m)
+    with sperre():
+        m = manifest_lesen()
+        if m["codes"].pop(kennung(code), None) is None:
+            sys.exit("bundle: Code steht nicht im Manifest")
+        manifest_schreiben(m)
     print("bundle: gesperrt (nach dem Hochladen des Manifests wirksam)", file=sys.stderr)
 
 
@@ -862,33 +968,50 @@ def manifest_ersetzen(daten, token):
 
 
 def befehl_hochladen(args):
-    m = manifest_lesen()
-    dateien = [] if args.nur_manifest else [
-        (b, v["datei"], GEHEIM / "aus" / b["id"] / str(b["version"]) / v["datei"])
-        for b in eintraege(m) for v in dateien_von(b)]
     if args.probe:
-        p = GEHEIM / VIDEO_BASIS
-        basis = einstellung(VIDEO_BASIS) if p.exists() else "<video-basis fehlt>"
-        for b, name, pfad in dateien:
-            groesse = f"{pfad.stat().st_size / (1 << 20):.0f} MiB" if pfad.exists() else "FEHLT"
-            print(f"{video_url(basis, b, name)}  {groesse}")
-        print(f"{GITEA}/{'/'.join(MANIFEST_PAKET[:2])}/{MANIFEST_PAKET[2]}")
+        hochladen_probe(args)
         return
     if not args.verband_stimmt_zu:
         sys.exit("bundle: hochladen nur mit --verband-stimmt-zu (die Zustimmung des Verbands liegt vor)")
-    # Alles vor dem ersten Request: was hier scheitert, hat den Rechner nicht verlassen.
+    # Nacheinander: Sonst ersetzte ein Lauf, der wiederholt, das neuere Manifest des anderen. Eine eigene
+    # Sperre, damit Codes währenddessen weiter entstehen können.
+    with sperre(SPERRE_HOCHLADEN):
+        alles_hochladen(args)
+
+
+def hochzuladen(m, args):
+    """(Eintrag, Name, Pfad) je Datei; keine bei --nur-manifest."""
+    if args.nur_manifest:
+        return []
+    return [(b, v["datei"], GEHEIM / "aus" / b["id"] / str(b["version"]) / v["datei"])
+            for b in eintraege(m) for v in dateien_von(b)]
+
+
+def hochladen_probe(args):
+    p = GEHEIM / VIDEO_BASIS
+    basis = einstellung(VIDEO_BASIS) if p.exists() else "<video-basis fehlt>"
+    for b, name, pfad in hochzuladen(manifest_lesen(), args):
+        groesse = f"{pfad.stat().st_size / (1 << 20):.0f} MiB" if pfad.exists() else "FEHLT"
+        print(f"{video_url(basis, b, name)}  {groesse}")
+    print(f"{GITEA}/{'/'.join(MANIFEST_PAKET[:2])}/{MANIFEST_PAKET[2]}")
+
+
+def vor_dem_hochladen(m, args):
+    """Alles vor dem ersten Request: Was hier scheitert, hat den Rechner nicht verlassen."""
     for b in eintraege(m):
         if ist_testbau(b):
             sys.exit(f"bundle: {b['id']} ist ein Testbau (unbeschnittene Originale), nichts wird hochgeladen")
-    for _, _, pfad in dateien:
+    for _, _, pfad in hochzuladen(m, args):
         if pfad.exists():
             verschluesselt_pruefen(pfad)
     if not eintraege(m):     # ein leeres Manifest nähme auf dem Server alle Codes und Bundles weg
         sys.exit(f"bundle: keine Bundles in {GEHEIM}, nichts wird hochgeladen")
     # Die Techniken nur für neue Dateien: Das Manifest allein (eine Sperre) darf nicht am Datenstand hängen.
+    # Ein Bundle, das nicht mehr in bundles.yaml steht, ließe sich nicht neu bauen: Es bleibt, wie es ist.
+    bekannt = definitionen()
     fehler = [f for b in m["bundles"] for v in b["videos"]
               for f in schnitt_fehler(v["video"], v.get("kapitel"), None)
-              + ([] if args.nur_manifest else schnitt_ids_fehler(v["video"], v.get("kapitel") or []))]
+              + ([] if args.nur_manifest or b["id"] not in bekannt else schnitt_ids_fehler(v["video"], v.get("kapitel") or []))]
     if fehler:
         sys.exit("bundle: " + "; ".join(fehler) + "; neu bauen, nichts wird hochgeladen")
     if not args.nur_manifest:
@@ -899,6 +1022,11 @@ def befehl_hochladen(args):
         fehler = [f for b in eintraege(m) for f in verifiziert(b["id"])]
         if fehler:
             sys.exit("bundle: " + "; ".join(fehler) + "; nichts wird hochgeladen")
+
+
+def alles_hochladen(args):
+    m = manifest_lesen()
+    vor_dem_hochladen(m, args)
     basis = einstellung(VIDEO_BASIS)
     ziel = None if args.nur_manifest else einstellung(VIDEO_ZIEL)
     token = (GEHEIM / "gitea-token").read_text().strip()
@@ -910,6 +1038,7 @@ def befehl_hochladen(args):
     fehler = adressen_fehler(m, basis)
     if fehler:
         sys.exit("bundle: " + "; ".join(fehler) + "; das Manifest bleibt, wie es ist")
+    m["codes"] = manifest_lesen()["codes"]     # neu: Während des Kopierens können welche dazugekommen oder gesperrt sein.
     daten = json.dumps(veroeffentlichtes_manifest(m, basis), ensure_ascii=False, indent=1).encode()
     manifest_ersetzen(daten, token)
     if not args.nur_manifest:
@@ -954,10 +1083,11 @@ def main():
     r = sub.add_parser("verifizieren")
     r.add_argument("bundle", nargs="?")
     sub.add_parser("stand")
+    sub.add_parser("luecken")
     args = p.parse_args()
     {"build": befehl_build, "codes": befehl_codes, "sperren": befehl_sperren, "pruefen": befehl_pruefen,
      "hochladen": befehl_hochladen, "alle": befehl_alle, "verifizieren": befehl_verifizieren,
-     "stand": befehl_stand}[args.befehl](args)
+     "stand": befehl_stand, "luecken": befehl_luecken}[args.befehl](args)
 
 
 if __name__ == "__main__":
