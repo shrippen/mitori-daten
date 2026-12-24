@@ -1,6 +1,6 @@
-# Mitori Daten — eine Quelle für Heft, App und andere
+# Mitori Daten
 
-Die Programmdaten der Aikido-Shinki-Rengo-, Daitoryu- und Itto-den-Shinki-Toho-Prüfungsprogramme
+Eine Quelle für Heft, App und andere: die Programmdaten der Aikido-Shinki-Rengo-, Daitoryu- und Itto-den-Shinki-Toho-Prüfungsprogramme
 und die Werkzeuge, die sie prüfen und für Anwendungen aufbereiten: Heft (`mitori-heft`), App
 (`mitori-app`) und andere Implementierungen des Datenformats.
 
@@ -12,9 +12,9 @@ gehört zur App und liegt in `mitori-app/shinki/`. Die Videos liegen nie in eine
 | Ordner | Inhalt |
 |---|---|
 | `daten/` | Quell-YAML (`aikido.yaml`, `daitoryu.yaml`, `shinki-toho.yaml`, `begriffe.yaml`, `daitoryu-begriffe.yaml`); erzeugte YAMLs (`lexikon.yaml`, `shinki-toho-kommentare.yaml`, `videos.yaml`); Englisch (`englisch-*.yaml`); `aikido-vorbemerkung.tex`. |
-| `quellen/` | Originale (Prüfungsordnungen, Listen, PDFs), von `tools/kommentare.py` und `tools/lexikon.py` gelesen. |
-| `tools/` | `daten.py` (prüft + erzeugt `mitori-daten.json` und `*.lua`), `kommentare.py`, `lexikon.py`, `kapitel.py`, `bundle.py` (Video-Bundle-Encoder, auch für Lernpakete), `paket.py` (prüft Lernpakete, erzeugt ihren Inhalt und Entwürfe aus Untertiteln; Aufbau in `lernpakete.md`, die Pakete liegen außerhalb des Repos), `uebersetzung.py` (Prüfseite Deutsch–Englisch, Glossar dazu in `uebersetzung-glossar.md`), `fragen.py` (Druckseite mit den offenen Fragen an den Sensei). |
-| `tests/` | `test_daten.py` (Datenformat, Glossar, Wartezeiten), `test_bundle.py` (Bundle-Encoder), `test_paket.py` (Lernpakete), `test_uebersetzung.py` (Prüfseite), `test_fragen.py` (Druckseite). |
+| `quellen/` | Originale (Prüfungsordnungen, Listen, PDFs); `tools/kommentare.py` und `tools/lexikon.py` lesen die unter `shinki-toho/`. |
+| `tools/` | `daten.py` (prüft + erzeugt `mitori-daten.json` und `*.lua`), `kommentare.py`, `lexikon.py`, `kapitel.py`, `bundle.py` (Video-Bundle-Encoder, auch für Lernpakete; welche Videos ein Bundle hat: `bundles.yaml`), `paket.py` (prüft Lernpakete, erzeugt ihren Inhalt und Entwürfe aus Untertiteln; Aufbau in `lernpakete.md`, die Pakete liegen außerhalb des Repos), `uebersetzung.py` (Prüfseite Deutsch–Englisch, Glossar dazu in `uebersetzung-glossar.md`), `fragen.py` (Druckseite mit den offenen Fragen an den Sensei). |
+| `tests/` | `test_daten.py` (Datenformat, Glossar, Wartezeiten), `test_bundle.py` (Bundle-Encoder), `test_paket.py` (Lernpakete), `test_kapitel.py` (Kapitel der Videos), `test_uebersetzung.py` (Prüfseite), `test_fragen.py` (Druckseite). |
 | `STAND` | Datenstand, den App und Heft anzeigen (`JJJJ.M.N`). |
 | `KORREKTUREN.md` | Offene Fragen zu den Daten, mit IDs (`A-…`, `D-…`, `S-…`) und Status. |
 
@@ -57,7 +57,7 @@ Die Prüfungsvideos sind verschlüsselt und frei herunterladbar. Öffnen kann ma
 Code (eine Lizenz je DVD, vom Verband). Jede App, die dieses Format umsetzt, kann dieselben
 Videos und Codes nutzen. Referenz: `tools/bundle.py` (Python, libsodium) und
 `mitori-app/app/store/bundlecrypto.cpp` (C++, Monocypher). Beide sind zueinander kompatibel.
-Lernpakete (Bundles mit eigenen Techniken) beschreibt `tools/lernpakete.md`.
+Lernpakete (Bundles mit eigenen Techniken, optional mit Untertiteln) beschreibt [`tools/lernpakete.md`](tools/lernpakete.md).
 
 ### Ablauf
 
@@ -152,6 +152,8 @@ der Notiz „Als Frage an Sensei notieren“, mit Platz für die Antworten (A4, 
 eingetragen, bekommt der Eintrag den Status „beantwortet“ und fällt weg; „erledigt“ ist er, wenn die Daten stimmen.
 
 ## Checks
+
+Voraussetzungen: Python 3 mit PyYAML, PyNaCl und pytest, poppler (mit `poppler-data`), pipx.
 
 Vor jedem Commit:
 
